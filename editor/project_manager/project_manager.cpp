@@ -46,6 +46,7 @@
 #include "editor/gui/editor_about.h"
 #include "editor/gui/editor_file_dialog.h"
 #include "editor/gui/editor_icon_manager.h"
+#include "editor/gui/editor_splash_screen.h"
 #include "editor/gui/editor_title_bar.h"
 #include "editor/gui/editor_version_button.h"
 #include "editor/inspector/editor_inspector.h"
@@ -1458,6 +1459,8 @@ ProjectManager::ProjectManager() {
 
 	// Initialize settings.
 	{
+		EditorSplashScreen::step("Loading editor settings...", 0.2);
+
 		if (!EditorSettings::get_singleton()) {
 			EditorSettings::create();
 		}
@@ -1526,6 +1529,8 @@ ProjectManager::ProjectManager() {
 		int pm_root_dir = EDITOR_GET("interface/editor/localization/ui_layout_direction");
 		Control::set_root_layout_direction(pm_root_dir);
 		Window::set_root_layout_direction(pm_root_dir);
+
+		EditorSplashScreen::step("Loading editor theme...", 0.25);
 
 		EditorThemeManager::initialize();
 		theme = EditorThemeManager::generate_theme();

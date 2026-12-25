@@ -57,6 +57,11 @@ When merging upstream changes, keep Forgedot's version of every file that the
 script writes. macOS builds do not include a Liquid Glass icon (`Assets.car`),
 because it can only be compiled with Xcode; they use the regular `.icns` icon.
 
+While the editor or Project Manager starts, `EditorSplashScreen` draws the loading
+progress over the splash screen: the current step, Forgedot's version, and a bar in
+the logo's orange. Projects that set their own splash image keep it, with the
+progress drawn on top. Exported games are not affected.
+
 ## Editor theme
 
 The editor has its own look, which is the default. The `interface/theme/look`
