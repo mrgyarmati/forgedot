@@ -24,6 +24,10 @@ Anything that tells a user which product they are running: the engine name in
 system information, installer and desktop metadata, and links for reporting bugs
 or viewing engine source code.
 
+In `version.py`, `website` must stay the repository URL, because the editor derives
+its issue tracker and source code links from it. Do not add comments or blank lines
+to that file: the Android build expects `key = value` on every line.
+
 In C++ code, use `GODOT_VERSION_NAME` and `GODOT_VERSION_WEBSITE` instead of
 writing the name or the repository URL out.
 
