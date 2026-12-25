@@ -74,9 +74,19 @@
 // Example: "3.1.4.stable.mono.double.official"
 #define GODOT_VERSION_FULL_BUILD GODOT_VERSION_FULL_CONFIG "." GODOT_VERSION_BUILD
 
-// Same as above, but prepended with Godot's name and a cosmetic "v" for "version".
-// Example: "Godot v3.1.4.stable.official.mono.double"
-#define GODOT_VERSION_FULL_NAME GODOT_VERSION_NAME " v" GODOT_VERSION_FULL_BUILD
+// The version of Forgedot: the Godot version it is based on, and the number of the Forgedot release.
+// Only use this to show the version to the user. Projects, add-ons, and export templates depend on
+// the format of the `GODOT_VERSION_*` numbers and configurations above, so those must not include it.
+// Example: "3.1.4-f2"
+#define FORGEDOT_VERSION GODOT_VERSION_NUMBER "-f" _MKSTR(FORGEDOT_VERSION_RELEASE)
+
+// Same as above, but also describes the build and the full configuration of the Godot version.
+// Example: "3.1.4-f2.release (Godot 3.1.4.stable.mono.double)"
+#define FORGEDOT_VERSION_FULL_BUILD FORGEDOT_VERSION "." GODOT_VERSION_BUILD " (Godot " GODOT_VERSION_FULL_CONFIG ")"
+
+// Same as above, but prepended with the engine's name and a cosmetic "v" for "version".
+// Example: "Forgedot v3.1.4-f2.release (Godot 3.1.4.stable.mono.double)"
+#define GODOT_VERSION_FULL_NAME GODOT_VERSION_NAME " v" FORGEDOT_VERSION_FULL_BUILD
 
 // Git commit hash, generated at build time in `core/version_hash.gen.cpp`.
 extern const char *const GODOT_VERSION_HASH;
