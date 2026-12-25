@@ -163,6 +163,7 @@ Dictionary Engine::get_version_info() const {
 	dict["hex"] = GODOT_VERSION_HEX;
 	dict["status"] = GODOT_VERSION_STATUS;
 	dict["build"] = GODOT_VERSION_BUILD;
+	dict["forgedot_release"] = FORGEDOT_VERSION_RELEASE;
 
 	String hash = String(GODOT_VERSION_HASH);
 	dict["hash"] = hash.is_empty() ? String("unknown") : hash;

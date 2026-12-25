@@ -1,0 +1,92 @@
+# Forgedot releases
+
+Each release has a section below. The same text is used for its
+[GitHub release](https://github.com/mrgyarmati/forgedot/releases), which also has
+the downloads. For the changes that come from Godot itself, see
+[CHANGELOG.md](CHANGELOG.md).
+
+[How versions work](#how-versions-work) and [how to make a release](#making-a-release)
+are explained at the end.
+
+## 4.8.1-f1
+
+The first Forgedot release. It is based on Godot's `4.8` branch as of
+December 17, 2026: Godot 4.8 plus the first fixes for 4.8.1, which Godot had not
+released yet.
+
+### New
+
+- **`InstanceMap3D`** draws hundreds of thousands of static objects, such as trees
+  and rocks, without a node for each one. Every instance has a permanent ID and can
+  be removed and restored on its own. Detail levels depend on the distance, and
+  collision exists only near the nodes you choose.
+- **Paint brush and eraser** for `InstanceMap3D` in the 3D editor, with undo.
+- **Forgedot's own editor look**, in dark and light. To use Godot's instead, set
+  **Interface > Theme > Look** to **Godot** in the Editor Settings.
+- **Forgedot's name, logo, and version number.** Scripts can read the release number
+  with `Engine.get_version_info().get("forgedot_release", 0)`.
+
+### Known limits
+
+- `InstanceMap3D` has not been measured on low-end computers yet.
+- The brush places instances upright and has no slope limit. Single instances can't
+  be selected or moved in the editor yet.
+- Export templates have to be built from the same source as the editor. Godot's own
+  templates do not contain `InstanceMap3D`.
+- The project manager's update check looks for new versions of Godot, not Forgedot.
+
+## How versions work
+
+A Forgedot version such as **4.8.1-f2** has two parts:
+
+- **4.8.1** is the version of Godot that it is based on. It tells you which
+  documentation, add-ons, and projects fit. Between Godot releases, it is the
+  version that Godot's branch is working towards.
+- **f2** is the number of the Forgedot release. It goes up by one with every
+  release and never starts over, not even when the Godot version changes. After
+  4.8.1-f2 comes 4.8.1-f3 or, with a newer Godot, 4.8.2-f3.
+
+The editor shows this version in the bottom bar, the project manager, the About
+dialog, and **Help > Copy System Info**. The longer form also has the build name,
+the exact Godot version, and the Git commit:
+
+```
+Forgedot v4.8.1-f1.release (Godot 4.8.1.rc) [0123456789]
+```
+
+Builds that are published as a release have the build name `release`. All others
+have `custom_build`, and show the number of the latest release or the one being
+prepared. Use the commit to tell those apart.
+
+### For scripts, add-ons, and tools
+
+Anything that programs read keeps Godot's format, so that existing projects and
+add-ons work: the `major`, `minor`, `patch`, `hex`, `status`, and `string` entries
+of `Engine.get_version_info()`, the output of `--version`, the version numbers of
+the GDExtension interface, the feature tags in `project.godot`, and the export
+template folder. The additional `forgedot_release` entry of
+`Engine.get_version_info()` has the number of the Forgedot release.
+
+In C++ code, use `FORGEDOT_VERSION` and the related macros in `core/version.h` to
+show the version to people, and the `GODOT_VERSION_*` numbers for everything else.
+
+## Making a release
+
+1. In one pull request:
+   - Set `forgedot_release` in `version.py` to the new number, unless it is the first
+     release. The Godot version in that file only changes by merging from Godot.
+   - Set `MyAppVersion` in `misc/dist/windows/godot.iss` to the new version.
+   - Add a section for the release at the top of this file.
+2. Build the editor from the commit that will be released, with the environment
+   variable `BUILD_NAME` set to `release`. The working tree must have no uncommitted
+   changes.
+3. Start each build on its platform and open a project with it. Check that
+   **About Forgedot** shows the right version and commit.
+4. Merge the pull request with a merge commit, so that the built commit becomes part
+   of the `4.8` branch.
+5. Create a GitHub release. Its tag is the version, such as `4.8.1-f2`, and points to
+   the commit that was built. Use this file's section as the description, say what
+   the downloads leave out, and attach them.
+
+Never move a tag or replace a download after publishing. If something is wrong, make
+a new release.
