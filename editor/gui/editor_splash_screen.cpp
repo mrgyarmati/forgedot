@@ -30,6 +30,7 @@
 
 #include "editor_splash_screen.h"
 
+#include "core/object/callable_mp.h"
 #include "core/os/os.h"
 #include "core/version.h"
 #include "editor/themes/builtin_fonts.gen.h"
