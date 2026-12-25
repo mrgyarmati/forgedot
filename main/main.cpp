@@ -126,6 +126,7 @@
 #include "editor/editor_node.h"
 #include "editor/file_system/editor_file_system.h"
 #include "editor/file_system/editor_paths.h"
+#include "editor/gui/editor_splash_screen.h"
 #include "editor/gui/progress_dialog.h"
 #include "editor/project_manager/project_manager.h"
 #include "editor/register_editor_types.h"
@@ -373,6 +374,39 @@ void finalize_theme_db() {
 	memdelete(theme_db);
 	theme_db = nullptr;
 }
+
+#ifdef TOOLS_ENABLED
+// Returns the editor scale before the editor settings are available, using the values read by `Main::setup2()`.
+static float _get_early_editor_scale() {
+	switch (init_display_scale) {
+		case 0:
+			return EditorSettings::get_auto_display_scale();
+		case 1:
+			return 0.75;
+		case 2:
+			return 1.0;
+		case 3:
+			return 1.25;
+		case 4:
+			return 1.5;
+		case 5:
+			return 1.75;
+		case 6:
+			return 2.0;
+		default:
+			return init_custom_scale;
+	}
+}
+
+static void _create_editor_splash_screen(const Ref<Image> &p_image, const Color &p_background_color, RSE::SplashStretchMode p_stretch_mode, bool p_use_filter) {
+#if !defined(ANDROID_ENABLED) && !defined(WEB_ENABLED)
+	// On Android and the web, the system only shows a frame once control returns to it, which is after loading.
+	if ((editor || project_manager) && !cmdline_tool && DisplayServer::get_singleton()->get_name() != "headless") {
+		EditorSplashScreen::create(p_image, p_background_color, p_stretch_mode, p_use_filter, _get_early_editor_scale());
+	}
+#endif
+}
+#endif // TOOLS_ENABLED
 
 //#define DEBUG_INIT
 #ifdef DEBUG_INIT
@@ -3469,32 +3503,7 @@ Error Main::setup2(bool p_show_boot_logo) {
 
 #ifdef TOOLS_ENABLED
 		if (project_manager) {
-			float ui_scale = init_custom_scale;
-			switch (init_display_scale) {
-				case 0:
-					ui_scale = EditorSettings::get_auto_display_scale();
-					break;
-				case 1:
-					ui_scale = 0.75;
-					break;
-				case 2:
-					ui_scale = 1.0;
-					break;
-				case 3:
-					ui_scale = 1.25;
-					break;
-				case 4:
-					ui_scale = 1.5;
-					break;
-				case 5:
-					ui_scale = 1.75;
-					break;
-				case 6:
-					ui_scale = 2.0;
-					break;
-				default:
-					break;
-			}
+			const float ui_scale = _get_early_editor_scale();
 			if (!(force_res || use_custom_res)) {
 				display_server->window_set_size(Size2(window_size) * ui_scale, DisplayServerEnums::MAIN_WINDOW_ID);
 			}
@@ -3814,6 +3823,10 @@ Error Main::setup2(bool p_show_boot_logo) {
 		OS::get_singleton()->benchmark_end_measure("Startup", "Text Server");
 	}
 
+#ifdef TOOLS_ENABLED
+	EditorSplashScreen::step("Loading engine...", 0.0);
+#endif
+
 	MAIN_PRINT("Main: Load Scene Types");
 
 	OS::get_singleton()->benchmark_begin_measure("Startup", "Scene");
@@ -3910,6 +3923,10 @@ Error Main::setup2(bool p_show_boot_logo) {
 #endif // PHYSICS_3D_DISABLED
 
 	register_server_singletons();
+
+#ifdef TOOLS_ENABLED
+	EditorSplashScreen::step("Loading script languages...", 0.03);
+#endif
 
 	// This loads global classes, so it must happen before custom loaders and savers are registered
 	ScriptServer::init_languages();
@@ -4022,6 +4039,9 @@ void Main::setup_boot_logo() {
 #endif
 		if (boot_logo.is_valid()) {
 			RenderingServer::get_singleton()->set_boot_image_with_stretch(boot_logo, boot_bg_color, boot_stretch_mode, boot_logo_filter);
+#ifdef TOOLS_ENABLED
+			_create_editor_splash_screen(boot_logo, boot_bg_color, boot_stretch_mode, boot_logo_filter);
+#endif
 
 		} else {
 #ifndef NO_DEFAULT_BOOT_LOGO
@@ -4036,6 +4056,9 @@ void Main::setup_boot_logo() {
 			RenderingServer::get_singleton()->set_default_clear_color(boot_bg_color);
 			MAIN_PRINT("Main: Image");
 			RenderingServer::get_singleton()->set_boot_image_with_stretch(splash, boot_bg_color, RSE::SPLASH_STRETCH_MODE_DISABLED);
+#ifdef TOOLS_ENABLED
+			_create_editor_splash_screen(splash, boot_bg_color, RSE::SPLASH_STRETCH_MODE_DISABLED, true);
+#endif
 #endif
 		}
 
@@ -4663,6 +4686,8 @@ int Main::start() {
 			editor_node = memnew(EditorNode);
 			sml->get_root()->add_child(editor_node);
 
+			EditorSplashScreen::finish_with_scene_tree(sml, "Starting editor...", 0.4);
+
 			if (!_export_preset.is_empty()) {
 				editor_node->export_preset(_export_preset, positional_arg, export_debug, export_pack_only, install_android_build_template, export_patch, patches);
 				game_path = ""; // Do not load anything.
@@ -4870,6 +4895,8 @@ int Main::start() {
 			pmanager->add_child(progress_dialog);
 
 			sml->get_root()->add_child(pmanager);
+
+			EditorSplashScreen::finish_with_scene_tree(sml, "Starting Project Manager...", 0.5);
 			OS::get_singleton()->benchmark_end_measure("Startup", "Project Manager");
 		}
 
@@ -5286,6 +5313,10 @@ void Main::cleanup(bool p_force) {
 	if (input) {
 		input->flush_frame_parsed_events();
 	}
+#endif
+
+#ifdef TOOLS_ENABLED
+	EditorSplashScreen::finish(); // In case startup was interrupted.
 #endif
 
 	if (movie_writer) {

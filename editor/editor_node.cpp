@@ -86,6 +86,7 @@
 #include "editor/gui/editor_file_dialog.h"
 #include "editor/gui/editor_icon_manager.h"
 #include "editor/gui/editor_quick_open_dialog.h"
+#include "editor/gui/editor_splash_screen.h"
 #include "editor/gui/editor_title_bar.h"
 #include "editor/gui/editor_toaster.h"
 #include "editor/gui/progress_dialog.h"
@@ -8621,6 +8622,8 @@ EditorNode::EditorNode() {
 	domain->set_enabled(false);
 	domain->set_locale_override(TranslationServer::get_singleton()->get_fallback_locale());
 
+	EditorSplashScreen::step("Loading editor settings...", 0.04);
+
 	// Load settings.
 	if (!EditorSettings::get_singleton()) {
 		EditorSettings::create();
@@ -8853,6 +8856,8 @@ EditorNode::EditorNode() {
 	editor_export = memnew(EditorExport);
 	add_child(editor_export);
 
+	EditorSplashScreen::step("Loading editor theme...", 0.05);
+
 	// Exporters might need the theme.
 	EditorThemeManager::initialize();
 	theme = EditorThemeManager::generate_theme();
@@ -8874,6 +8879,8 @@ EditorNode::EditorNode() {
 	}
 
 	force_textfile_extensions.insert("csv"); // CSV translation source, has `Translation` resource type, but not loadable as resource.
+
+	EditorSplashScreen::step("Creating editor interface...", 0.08);
 
 	resource_preview = memnew(EditorResourcePreview);
 	add_child(resource_preview);
@@ -9608,6 +9615,8 @@ EditorNode::EditorNode() {
 
 	gui_base->add_child(project_data_missing);
 
+	EditorSplashScreen::step("Loading editor tools...", 0.25);
+
 	add_editor_plugin(memnew(CanvasItemEditorPlugin));
 	add_editor_plugin(memnew(Node3DEditorPlugin));
 	add_editor_plugin(memnew(ScriptEditorPlugin));
@@ -9638,6 +9647,7 @@ EditorNode::EditorNode() {
 	add_editor_plugin(memnew(AudioBusesEditorPlugin(audio_bus_editor)));
 
 	for (int i = 0; i < EditorPlugins::get_plugin_count(); i++) {
+		EditorSplashScreen::step("Loading editor tools...", Math::remap((float)i, 0.0f, (float)EditorPlugins::get_plugin_count(), 0.3f, 0.4f));
 		add_editor_plugin(EditorPlugins::create(i));
 	}
 
