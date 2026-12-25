@@ -270,11 +270,19 @@ EditorThemeManager::ThemeConfiguration EditorThemeManager::_create_theme_config(
 	config.dragging_hover_wait_msec = (float)EDITOR_GET("interface/editor/timers/dragging_hover_wait_seconds") * 1000;
 	config.max_sticky_tree_items = EDITOR_GET("interface/editor/appearance/max_sticky_tree_items");
 
+	// The Forgedot look replaces the "Default" and "Light" color presets, the "Default" spacing preset, and the corner radius
+	// of the Modern style. It is a setting of its own instead of a new style or new presets, because Godot may use the same
+	// settings file, and would fall back to its Classic style if it found a style that it doesn't know.
+	const bool is_forgedot_look = config.style == "Modern" && EDITOR_GET("interface/theme/look") == "Forgedot";
+
 	// Handle theme style.
 	if (config.preset != "Custom") {
 		if (config.style == "Classic") {
 			config.draw_relationship_lines = RELATIONSHIP_ALL;
 			config.corner_radius = 3;
+		} else if (is_forgedot_look) {
+			config.draw_relationship_lines = config.default_relationship_lines;
+			config.corner_radius = 6;
 		} else { // Default
 			config.draw_relationship_lines = config.default_relationship_lines;
 			config.corner_radius = config.default_corner_radius;
@@ -345,8 +353,14 @@ EditorThemeManager::ThemeConfiguration EditorThemeManager::_create_theme_config(
 				preset_accent_color = Color(0.44, 0.73, 0.98);
 				preset_base_color = Color(0.24, 0.24, 0.24);
 			} else if (config.preset == "Light") {
-				preset_accent_color = Color(0.18, 0.50, 1.00);
-				preset_base_color = Color(0.9, 0.9, 0.9);
+				if (is_forgedot_look) {
+					// Darker than the logo's orange, to keep highlighted text readable on a light background.
+					preset_accent_color = Color::hex(0xd04a00ff);
+					preset_base_color = Color::hex(0xe6e8ebff);
+				} else {
+					preset_accent_color = Color(0.18, 0.50, 1.00);
+					preset_base_color = Color(0.9, 0.9, 0.9);
+				}
 				preset_contrast = light_contrast;
 				preset_icon_saturation = 1;
 			} else if (config.preset == "Solarized (Dark)") {
@@ -357,6 +371,10 @@ EditorThemeManager::ThemeConfiguration EditorThemeManager::_create_theme_config(
 				preset_accent_color = Color(0.15, 0.55, 0.82);
 				preset_base_color = Color(0.89, 0.86, 0.79);
 				preset_contrast = light_contrast;
+			} else if (is_forgedot_look) { // Default (Forgedot)
+				// The orange used in the logo.
+				preset_accent_color = Color::hex(0xff6b1aff);
+				preset_base_color = Color::hex(0x25282dff);
 			} else { // Default
 				preset_accent_color = Color(0.337, 0.62, 1.0);
 				preset_base_color = Color(0.161, 0.161, 0.161);
@@ -404,6 +422,10 @@ EditorThemeManager::ThemeConfiguration EditorThemeManager::_create_theme_config(
 				preset_base_spacing = 6;
 				preset_extra_spacing = 2;
 				preset_dialogs_buttons_min_size = Size2(112, 36);
+			} else if (is_forgedot_look) { // Default (Forgedot)
+				preset_base_spacing = 5;
+				preset_extra_spacing = 0;
+				preset_dialogs_buttons_min_size = Size2(108, 35);
 			} else { // Default
 				preset_base_spacing = 4;
 				preset_extra_spacing = 0;
