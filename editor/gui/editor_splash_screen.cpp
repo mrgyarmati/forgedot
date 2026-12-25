@@ -97,7 +97,7 @@ void EditorSplashScreen::_draw() {
 	const Color text_color = background_color.get_luminance() < 0.5 ? Color(1, 1, 1) : Color(0, 0, 0);
 	rs->canvas_item_add_rect(canvas_item, strip_rect, Color(background_color, 0.85));
 	_draw_text(status, text_rect, false, Color(text_color, 0.85));
-	_draw_text(GODOT_VERSION_NAME " " GODOT_VERSION_FULL_CONFIG, text_rect, true, Color(text_color, 0.5));
+	_draw_text(GODOT_VERSION_NAME " " FORGEDOT_VERSION, text_rect, true, Color(text_color, 0.5));
 
 	// The orange used in the logo.
 	const Color bar_color = Color::hex(0xff6b1aff);
