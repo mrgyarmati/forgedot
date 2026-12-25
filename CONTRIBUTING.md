@@ -49,6 +49,10 @@ Open pull requests against Forgedot's `4.8` branch. Please make sure that:
   `pre-commit run --all-files`.
 - Any use of AI is disclosed and described.
 
+Automated checks run once for each update to a pull request, and again on `4.8`
+after it is merged. To check a branch that has no pull request, start the
+**GHA** workflow by hand from the **Actions** tab.
+
 Changes to existing Godot files should be as small as possible. Put new code in
 its own files or in a module under `modules/` where you can, because every edit
 to an upstream file makes later merges harder.
