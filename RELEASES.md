@@ -31,8 +31,13 @@ released yet.
 - `InstanceMap3D` has not been measured on low-end computers yet.
 - The brush places instances upright and has no slope limit. Single instances can't
   be selected or moved in the editor yet.
-- Export templates have to be built from the same source as the editor. Godot's own
-  templates do not contain `InstanceMap3D`.
+- The downloads are for 64-bit Windows on Intel and AMD processors. For other
+  platforms, build the editor and the export templates from source. Godot's own
+  export templates do not contain `InstanceMap3D`.
+- The downloads do not support C#.
+- In a test with the Windows editor, calling script functions took about 9% longer
+  than in Godot 4.8. The cause is not known yet. Four other script tests were within
+  about 1% of Godot.
 - The project manager's update check looks for new versions of Godot, not Forgedot.
 
 ## How versions work
@@ -77,9 +82,10 @@ show the version to people, and the `GODOT_VERSION_*` numbers for everything els
      release. The Godot version in that file only changes by merging from Godot.
    - Set `MyAppVersion` in `misc/dist/windows/godot.iss` to the new version.
    - Add a section for the release at the top of this file.
-2. Build the editor from the commit that will be released, with the environment
-   variable `BUILD_NAME` set to `release`. The working tree must have no uncommitted
-   changes.
+2. Build the editor and the export templates from the commit that will be released,
+   with `production=yes` and the environment variable `BUILD_NAME` set to `release`.
+   The working tree must have no uncommitted changes. Use a compiler as recent as the
+   one Godot uses for its official builds, because older ones can make scripts slower.
 3. Start each build on its platform and open a project with it. Check that
    **About Forgedot** shows the right version and commit.
 4. Merge the pull request with a merge commit, so that the built commit becomes part
