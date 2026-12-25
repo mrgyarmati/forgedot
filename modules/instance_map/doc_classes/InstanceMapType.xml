@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="InstanceMapType" inherits="Resource" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+	<brief_description>
+		Describes one kind of object in an [InstanceMap3D].
+	</brief_description>
+	<description>
+		Holds the meshes, view distances and collision shape that all instances of one type share, such as one tree species or one kind of rock. Changing a type redraws the maps that use it.
+		All distances are multiplied by [member InstanceMap3D.distance_scale].
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="far_distance" type="float" setter="set_far_distance" getter="get_far_distance" default="320.0">
+			The distance from which [member far_mesh] is drawn. Beyond this distance, [member removed_mesh] is hidden.
+		</member>
+		<member name="far_mesh" type="Mesh" setter="set_far_mesh" getter="get_far_mesh">
+			The mesh for distant instances. If empty, [member mid_mesh] is used, or [member mesh] if that is empty too.
+		</member>
+		<member name="mesh" type="Mesh" setter="set_mesh" getter="get_mesh">
+			The mesh for nearby instances.
+		</member>
+		<member name="mid_distance" type="float" setter="set_mid_distance" getter="get_mid_distance" default="120.0">
+			The distance from which [member mid_mesh] is drawn.
+		</member>
+		<member name="mid_mesh" type="Mesh" setter="set_mid_mesh" getter="get_mid_mesh">
+			The mesh for instances at a medium distance. If empty, [member mesh] is used.
+		</member>
+		<member name="removed_mesh" type="Mesh" setter="set_removed_mesh" getter="get_removed_mesh">
+			The mesh that takes the place of a removed instance, such as a tree stump. It has no collision. If empty, nothing is drawn.
+		</member>
+		<member name="shadow_distance" type="float" setter="set_shadow_distance" getter="get_shadow_distance" default="150.0">
+			The distance up to which instances cast shadows. If [code]0.0[/code], they never do.
+		</member>
+		<member name="shape" type="Shape3D" setter="set_shape" getter="get_shape">
+			The collision shape. If empty, instances have no collision, but [method InstanceMap3D.find_nearest_instance] still finds them.
+		</member>
+		<member name="shape_transform" type="Transform3D" setter="set_shape_transform" getter="get_shape_transform" default="Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0)">
+			The transform of [member shape] relative to the instance.
+		</member>
+		<member name="visible_distance" type="float" setter="set_visible_distance" getter="get_visible_distance" default="0.0">
+			The distance from which instances aren't drawn at all. If [code]0.0[/code], there is no limit. Use a short distance for small objects, because it saves the most work.
+		</member>
+	</members>
+</class>

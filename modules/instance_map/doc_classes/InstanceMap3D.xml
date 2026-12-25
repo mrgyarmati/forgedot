@@ -1,0 +1,248 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="InstanceMap3D" inherits="Node3D" api_type="core" keywords="hism, foliage, multimesh, trees" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+	<brief_description>
+		Draws very large numbers of static objects that can be found, removed and restored one by one.
+	</brief_description>
+	<description>
+		InstanceMap3D handles hundreds of thousands of static objects, such as trees, rocks and plants, without a node for each one. Unlike a single [MultiMesh], it culls instances and picks their level of detail in groups by distance from the current camera, gives every instance a permanent ID, and creates colliders only where they are needed.
+		Instances are added in batches. An instance's ID is made from the number you choose for its batch and its index in that batch. It is therefore the same on every computer and in every session, provided that the batches are the same.
+		[codeblock]
+		@onready var map: InstanceMap3D = $InstanceMap3D
+
+		func _ready():
+			var transforms: Array[Transform3D] = []
+			for i in 1000:
+				var position := Vector3(randf_range(-500, 500), 0, randf_range(-500, 500))
+				transforms.append(Transform3D(Basis(), position))
+			map.add_batch(0, 0, InstanceMap3D.pack_transforms(transforms))
+			map.add_collision_target($Player)
+
+		func knock_over(hit: Dictionary):
+			# "hit" is the result of PhysicsDirectSpaceState3D.intersect_ray().
+			var id := map.get_instance_from_body(hit.rid)
+			if id != -1 and map.remove_instance(id):
+				# Replace the instance with a node that can fall over.
+				var tree := preload("res://falling_tree.tscn").instantiate()
+				tree.transform = map.get_instance_transform(id)
+				add_child(tree)
+		[/codeblock]
+		Removed instances are remembered by ID, even while their batch isn't loaded. Use [method get_state] and [method set_state] to save them, or to send them to a player who joins. This node doesn't send anything over the network by itself. In a multiplayer game, let the server decide, and call [method remove_instance] and [method restore_instance] on every peer.
+		[b]Note:[/b] Instances are only added at run time. They aren't saved with the scene or shown in the editor.
+		[b]Note:[/b] Distances to the camera and to collision targets are horizontal, and the node's own scale isn't taken into account. Leave its scale at [code]1[/code].
+		[b]Note:[/b] Level of detail follows the current [Camera3D] of this node's viewport. Other viewports show the same meshes.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="add_batch">
+			<return type="int" enum="Error" />
+			<param index="0" name="batch" type="int" />
+			<param index="1" name="type" type="int" />
+			<param index="2" name="transforms" type="PackedFloat32Array" />
+			<description>
+				Adds instances of the type at index [param type] in [member types]. [param batch] is a number of your choice from [code]0[/code] to [code]4294967295[/code] that isn't in use yet. A batch can have up to 1,048,576 instances.
+				[param transforms] has 12 numbers per instance, in the same order as [member MultiMesh.buffer], relative to this node. See also [method pack_transforms].
+				To delete an instance from a world that players have saves for, set its 12 numbers to [code]0[/code] instead of taking it out, because taking it out changes the IDs of the instances after it. Add new instances at the end.
+			</description>
+		</method>
+		<method name="add_collision_target">
+			<return type="void" />
+			<param index="0" name="target" type="Node3D" />
+			<description>
+				Creates colliders around [param target] from now on, and moves them along with it. Add every player and creature that should collide with instances. Without targets, there are no colliders. Freed nodes are dropped automatically.
+			</description>
+		</method>
+		<method name="clear">
+			<return type="void" />
+			<description>
+				Removes all batches and forgets which instances were removed.
+			</description>
+		</method>
+		<method name="find_instances" qualifiers="const">
+			<return type="PackedInt64Array" />
+			<param index="0" name="position" type="Vector3" />
+			<param index="1" name="radius" type="float" />
+			<param index="2" name="type" type="int" default="-1" />
+			<description>
+				Returns the IDs of all instances whose origin is within [param radius] of the global [param position], in ascending order. Removed instances are skipped. If [param type] isn't [code]-1[/code], only that type is searched.
+			</description>
+		</method>
+		<method name="find_nearest_instance" qualifiers="const">
+			<return type="int" />
+			<param index="0" name="position" type="Vector3" />
+			<param index="1" name="radius" type="float" />
+			<param index="2" name="type" type="int" default="-1" />
+			<description>
+				Returns the ID of the instance whose origin is nearest to the global [param position], or [code]-1[/code] if there is none within [param radius]. Removed instances are skipped. If [param type] isn't [code]-1[/code], only that type is searched. This works for types without a collision shape too, such as small objects to pick up.
+			</description>
+		</method>
+		<method name="get_collider_count" qualifiers="const">
+			<return type="int" />
+			<description>
+				Returns the number of colliders that exist now. The physics engine's own limit on bodies applies to them, see [member ProjectSettings.physics/jolt_physics_3d/limits/max_bodies].
+			</description>
+		</method>
+		<method name="get_drawn_multimesh_count" qualifiers="const">
+			<return type="int" />
+			<description>
+				Returns the number of multimeshes that this node uses now, before view culling. Each one costs at least one draw call per mesh surface when it is in view.
+			</description>
+		</method>
+		<method name="get_instance_batch" qualifiers="static">
+			<return type="int" />
+			<param index="0" name="instance" type="int" />
+			<description>
+				Returns the batch number in the given ID.
+			</description>
+		</method>
+		<method name="get_instance_count" qualifiers="const">
+			<return type="int" />
+			<description>
+				Returns the number of instances in all batches, including removed ones.
+			</description>
+		</method>
+		<method name="get_instance_from_body" qualifiers="const">
+			<return type="int" />
+			<param index="0" name="body" type="RID" />
+			<description>
+				Returns the ID of the instance that a collider belongs to, or [code]-1[/code] if it isn't one of this node's. Physics queries return the collider as [code]rid[/code].
+			</description>
+		</method>
+		<method name="get_instance_index" qualifiers="static">
+			<return type="int" />
+			<param index="0" name="instance" type="int" />
+			<description>
+				Returns the index within the batch in the given ID.
+			</description>
+		</method>
+		<method name="get_instance_transform" qualifiers="const">
+			<return type="Transform3D" />
+			<param index="0" name="instance" type="int" />
+			<description>
+				Returns the global transform of an instance, which may be a removed one.
+			</description>
+		</method>
+		<method name="get_instance_type" qualifiers="const">
+			<return type="int" />
+			<param index="0" name="instance" type="int" />
+			<description>
+				Returns the index in [member types] of an instance's type, or [code]-1[/code] if the instance doesn't exist.
+			</description>
+		</method>
+		<method name="get_removed_count" qualifiers="const">
+			<return type="int" />
+			<description>
+				Returns the number of removed instances, including those whose batch isn't loaded.
+			</description>
+		</method>
+		<method name="get_state" qualifiers="const">
+			<return type="PackedByteArray" />
+			<description>
+				Returns the IDs of all removed instances as compact data for a save file or the network. Two maps with the same removed instances return the same data.
+			</description>
+		</method>
+		<method name="has_batch" qualifiers="const">
+			<return type="bool" />
+			<param index="0" name="batch" type="int" />
+			<description>
+				Returns [code]true[/code] if the batch exists.
+			</description>
+		</method>
+		<method name="has_instance" qualifiers="const">
+			<return type="bool" />
+			<param index="0" name="instance" type="int" />
+			<description>
+				Returns [code]true[/code] if the instance's batch is loaded and contains it, even if it was removed. See also [method is_instance_removed].
+			</description>
+		</method>
+		<method name="is_instance_removed" qualifiers="const">
+			<return type="bool" />
+			<param index="0" name="instance" type="int" />
+			<description>
+				Returns [code]true[/code] if the instance was removed and not restored since.
+			</description>
+		</method>
+		<method name="make_instance_id" qualifiers="static">
+			<return type="int" />
+			<param index="0" name="batch" type="int" />
+			<param index="1" name="index" type="int" />
+			<description>
+				Returns the ID of the instance at [param index] in the given batch. The batch doesn't have to exist.
+			</description>
+		</method>
+		<method name="pack_transforms" qualifiers="static">
+			<return type="PackedFloat32Array" />
+			<param index="0" name="transforms" type="Transform3D[]" />
+			<description>
+				Converts transforms to the format that [method add_batch] uses. For very large batches, writing the numbers directly is faster.
+			</description>
+		</method>
+		<method name="remove_batch">
+			<return type="void" />
+			<param index="0" name="batch" type="int" />
+			<description>
+				Unloads a batch. Its removed instances are still remembered, so they stay removed if the batch is added again.
+			</description>
+		</method>
+		<method name="remove_collision_target">
+			<return type="void" />
+			<param index="0" name="target" type="Node3D" />
+			<description>
+				Stops creating colliders around [param target].
+			</description>
+		</method>
+		<method name="remove_instance">
+			<return type="bool" />
+			<param index="0" name="instance" type="int" />
+			<description>
+				Removes an instance and its collider, and shows [member InstanceMapType.removed_mesh] in its place. Returns [code]false[/code] if the instance was already removed or its batch doesn't contain it. If its batch isn't loaded, the removal applies when the batch is added.
+			</description>
+		</method>
+		<method name="restore_instance">
+			<return type="bool" />
+			<param index="0" name="instance" type="int" />
+			<description>
+				Brings a removed instance back. Returns [code]false[/code] if it wasn't removed.
+				[b]Note:[/b] This doesn't check whether something is in the way of its collider.
+			</description>
+		</method>
+		<method name="set_state">
+			<return type="int" enum="Error" />
+			<param index="0" name="state" type="PackedByteArray" />
+			<description>
+				Replaces the set of removed instances with data from [method get_state]. The batches can be added before or after this. [signal instance_removed] and [signal instance_restored] aren't emitted. If the data is damaged, this returns an error and changes nothing.
+			</description>
+		</method>
+	</methods>
+	<members>
+		<member name="collision_distance" type="float" setter="set_collision_distance" getter="get_collision_distance" default="32.0">
+			The distance around each collision target within which instances have colliders. It is measured to the origin of the instance, so it should be larger than the largest shape. Increase it for fast vehicles and long raycasts.
+		</member>
+		<member name="collision_layer" type="int" setter="set_collision_layer" getter="get_collision_layer" default="1">
+			The physics layers that the colliders are in.
+		</member>
+		<member name="distance_scale" type="float" setter="set_distance_scale" getter="get_distance_scale" default="1.0">
+			Multiplies all distances in [member types]. Lower it to run better on weak computers.
+		</member>
+		<member name="max_updates_per_frame" type="int" setter="set_max_updates_per_frame" getter="get_max_updates_per_frame" default="20000">
+			The number of instances after which updates for camera movement and distant changes wait for the next frame. A frame can go over this, because groups are updated as a whole. Lower values make smoother frames, but details appear later.
+		</member>
+		<member name="types" type="InstanceMapType[]" setter="set_types" getter="get_types" default="[]">
+			The types that batches refer to by index. Keep the order the same while batches exist.
+		</member>
+	</members>
+	<signals>
+		<signal name="instance_removed">
+			<param index="0" name="instance" type="int" />
+			<description>
+				Emitted when [method remove_instance] removes an instance.
+			</description>
+		</signal>
+		<signal name="instance_restored">
+			<param index="0" name="instance" type="int" />
+			<description>
+				Emitted when [method restore_instance] brings an instance back.
+			</description>
+		</signal>
+	</signals>
+</class>
