@@ -2,7 +2,7 @@
 
 `InstanceMap3D` draws hundreds of thousands of static objects without a node for each one. It is similar in purpose to the hierarchical instanced static meshes of other engines. How to use it is described in the class reference (`doc_classes/`). This file explains how it works.
 
-The module has no game rules in it: health, tools, drops and regrowth belong in the project that uses it. It only adds files under `modules/instance_map`, so it doesn't conflict with changes in the rest of the engine. Build without it using `module_instance_map_enabled=no`.
+The module has no game rules in it: health, tools, drops and regrowth belong in the project that uses it. All of its code is in `modules/instance_map`, so it doesn't conflict with changes in the rest of the engine. Build without it using `module_instance_map_enabled=no`.
 
 ## Data
 
