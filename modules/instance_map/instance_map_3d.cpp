@@ -557,17 +557,17 @@ Error InstanceMap3D::set_state(const PackedByteArray &p_state) {
 // Drawing.
 
 InstanceMap3D::Detail InstanceMap3D::_pick_detail(const InstanceMapType *p_type, bool p_removed, real_t p_distance, Detail p_current) const {
-	const real_t mid = p_type->get_mid_distance() * distance_scale;
-	const real_t far = p_type->get_far_distance() * distance_scale;
-	const real_t visible = p_type->get_visible_distance() * distance_scale;
+	const real_t mid_distance = p_type->get_mid_distance() * distance_scale;
+	const real_t far_distance = p_type->get_far_distance() * distance_scale;
+	const real_t visible_distance = p_type->get_visible_distance() * distance_scale;
 	const auto pick = [&](real_t p_at) {
-		if ((visible > 0.0 && p_at >= visible) || (p_removed && p_at >= far)) {
+		if ((visible_distance > 0.0 && p_at >= visible_distance) || (p_removed && p_at >= far_distance)) {
 			return DETAIL_HIDDEN;
 		}
 		if (p_removed) {
 			return DETAIL_NEAR;
 		}
-		return p_at >= far ? DETAIL_FAR : (p_at >= mid ? DETAIL_MID : DETAIL_NEAR);
+		return p_at >= far_distance ? DETAIL_FAR : (p_at >= mid_distance ? DETAIL_MID : DETAIL_NEAR);
 	};
 	return CLAMP(p_current, pick(p_distance - HYSTERESIS), pick(p_distance));
 }
