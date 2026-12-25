@@ -35,6 +35,7 @@
 #include "core/object/callable_mp.h"
 #include "core/os/process_id.h"
 #include "core/string/translation_server.h"
+#include "core/version.h"
 #include "editor/debugger/editor_debugger_node.h"
 #include "editor/debugger/script_editor_debugger.h"
 #include "editor/docks/editor_dock.h"
@@ -1976,7 +1977,7 @@ void GameViewPluginBase::_notification(int p_what) {
 	switch (p_what) {
 		case NOTIFICATION_TRANSLATION_CHANGED: {
 #ifndef ANDROID_ENABLED
-			window_wrapper->set_window_title(vformat(TTR("%s - Godot Engine"), TTR("Game Workspace")));
+			window_wrapper->set_window_title(vformat("%s - %s", TTR("Game Workspace"), GODOT_VERSION_NAME));
 #endif
 		} break;
 		case NOTIFICATION_ENTER_TREE: {

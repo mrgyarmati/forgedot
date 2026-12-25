@@ -29,6 +29,12 @@ runs:
         ref: ${{ inputs.godot-cpp-branch }}
         path: godot-cpp
 
+    # The library is archived with a single command that lists every object file by its absolute path.
+    # Linux limits a command to 128 KiB, which the longer workspace path of a fork can exceed.
+    - name: Move to a shorter path
+      shell: sh
+      run: mv godot-cpp /tmp/godot-cpp
+
     - name: Extract API
       shell: sh
       run: ${{ inputs.bin }} --headless --dump-gdextension-interface --dump-extension-api
@@ -37,4 +43,4 @@ runs:
       shell: sh
       env:
         SCONS_CACHE: ${{ inputs.scons-cache }}
-      run: scons --directory=./godot-cpp/test "gdextension_dir=${{ github.workspace }}" ${{ inputs.scons-flags }}
+      run: scons --directory=/tmp/godot-cpp/test "gdextension_dir=${{ github.workspace }}" ${{ inputs.scons-flags }}
