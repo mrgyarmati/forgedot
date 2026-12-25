@@ -7,7 +7,7 @@ def configure(env):
 
 
 def get_doc_classes():
-    return ["InstanceMap3D", "InstanceMapType"]
+    return ["InstanceMap3D", "InstanceMapData", "InstanceMapType"]
 
 
 def get_doc_path():

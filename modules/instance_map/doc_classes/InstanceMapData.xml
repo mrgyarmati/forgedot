@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="InstanceMapData" inherits="Resource" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+	<brief_description>
+		Stores the instances of an [InstanceMap3D] that were placed in the editor.
+	</brief_description>
+	<description>
+		Holds instances that are saved with a project, and gives each one an ID when it is added. Saved games and other players can rely on these IDs: editing, erasing or adding instances never changes the ID of another instance, and the ID of an erased instance is never used again.
+		The paint and erase tools of [InstanceMap3D] edit this resource. Use its methods to place instances with a tool of your own:
+		[codeblock]
+		@tool
+		extends EditorScript
+
+		func _run():
+			var transforms: Array[Transform3D] = []
+			for i in 10:
+				transforms.append(Transform3D(Basis(), Vector3(i * 5, 0, 0)))
+			var data := InstanceMapData.new()
+			data.add_instances(0, InstanceMap3D.pack_transforms(transforms))
+			ResourceSaver.save(data, "res://row_of_trees.res")
+		[/codeblock]
+		Instances are stored in batches, one for each type in each square of 256 by 256 meters. A batch is only split when it reaches 1,048,576 instances.
+		[b]Note:[/b] Copies of this resource give the same IDs to different new instances. If two people edit copies of the same file, their changes can't be merged.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="add_instances">
+			<return type="PackedInt64Array" />
+			<param index="0" name="type" type="int" />
+			<param index="1" name="transforms" type="PackedFloat32Array" />
+			<description>
+				Adds instances of the type at index [param type] in [member InstanceMap3D.types], and returns their IDs in the same order. [param transforms] has 12 numbers per instance, as returned by [method InstanceMap3D.pack_transforms]. Returns an empty array if a transform is invalid.
+			</description>
+		</method>
+		<method name="erase_instances">
+			<return type="int" enum="Error" />
+			<param index="0" name="instances" type="PackedInt64Array" />
+			<description>
+				Erases the instances with the given IDs. They leave gaps, so that no other ID changes. Use [method set_instances] to bring them back.
+				To remove an instance in a running game, use [method InstanceMap3D.remove_instance] instead.
+			</description>
+		</method>
+		<method name="get_batch_transforms" qualifiers="const">
+			<return type="PackedFloat32Array" />
+			<param index="0" name="batch" type="int" />
+			<description>
+				Returns the transforms of a batch, with 12 numbers per instance. The 12 numbers of an erased instance are [code]0[/code]. See also [method InstanceMap3D.make_instance_id].
+			</description>
+		</method>
+		<method name="get_batch_type" qualifiers="const">
+			<return type="int" />
+			<param index="0" name="batch" type="int" />
+			<description>
+				Returns the index in [member InstanceMap3D.types] of the type that all instances of a batch have.
+			</description>
+		</method>
+		<method name="get_batches" qualifiers="const">
+			<return type="PackedInt64Array" />
+			<description>
+				Returns the numbers of all batches, including those with only erased instances.
+			</description>
+		</method>
+		<method name="get_instance_count" qualifiers="const">
+			<return type="int" />
+			<description>
+				Returns the number of instances, without erased ones.
+			</description>
+		</method>
+		<method name="get_instances" qualifiers="const">
+			<return type="PackedFloat32Array" />
+			<param index="0" name="instances" type="PackedInt64Array" />
+			<description>
+				Returns the transforms of the instances with the given IDs, with 12 numbers per instance. The 12 numbers of an erased instance are [code]0[/code].
+			</description>
+		</method>
+		<method name="has_instance" qualifiers="const">
+			<return type="bool" />
+			<param index="0" name="instance" type="int" />
+			<description>
+				Returns [code]true[/code] if there is an instance with this ID that isn't erased.
+			</description>
+		</method>
+		<method name="set_instances">
+			<return type="int" enum="Error" />
+			<param index="0" name="instances" type="PackedInt64Array" />
+			<param index="1" name="transforms" type="PackedFloat32Array" />
+			<description>
+				Changes the transforms of the instances with the given IDs. This moves instances, or brings back erased ones. An ID that was never returned by [method add_instances] is an error, and then nothing is changed.
+			</description>
+		</method>
+	</methods>
+	<signals>
+		<signal name="instances_changed">
+			<param index="0" name="instances" type="PackedInt64Array" />
+			<description>
+				Emitted after the instances with the given IDs were added, changed or erased. If [param instances] is empty, everything may have changed.
+			</description>
+		</signal>
+	</signals>
+</class>

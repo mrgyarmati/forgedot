@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "instance_map_data.h"
 #include "instance_map_type.h"
 
 #include "core/templates/hash_map.h"
@@ -37,6 +38,8 @@
 #include "core/templates/local_vector.h"
 #include "core/variant/typed_array.h"
 #include "scene/3d/node_3d.h"
+
+class Camera3D;
 
 // Draws, collides and tracks very large numbers of static objects without one node each.
 //
@@ -47,13 +50,13 @@ class InstanceMap3D : public Node3D {
 	GDCLASS(InstanceMap3D, Node3D);
 
 public:
+	static constexpr int STRIDE = 12; // Floats per transform, in MultiMesh buffer order.
 	static constexpr int INDEX_BITS = 20;
 	static constexpr int64_t MAX_BATCH_SIZE = int64_t(1) << INDEX_BITS;
 	// Keeps every ID below 2^52, so that IDs survive a round trip through a double (in JSON, for example).
 	static constexpr int64_t MAX_BATCHES = int64_t(1) << 32;
 
 private:
-	static constexpr int STRIDE = 12; // Floats per transform, in MultiMesh buffer order.
 	static constexpr int LEVELS = 3;
 	static constexpr int CHILDREN_PER_SIDE = 4;
 	static constexpr real_t LEVEL_SIZE[LEVELS] = { 64.0, 256.0, 1024.0 };
@@ -117,6 +120,9 @@ private:
 
 	HashSet<int64_t> removed; // IDs. Kept when their batch is removed.
 
+	Ref<InstanceMapData> data;
+	HashSet<int64_t> data_batches; // Added from the data so far, including those removed again since.
+
 	real_t distance_scale = 1.0;
 	int max_updates_per_frame = 20000;
 
@@ -155,7 +161,7 @@ private:
 #endif // PHYSICS_3D_DISABLED
 
 	static _FORCE_INLINE_ int _layer(int p_type, bool p_removed) { return p_type * 2 + (p_removed ? 1 : 0); }
-	static bool _is_hole(const Batch &p_batch, int p_index);
+	static _FORCE_INLINE_ bool _is_hole(const Batch &p_batch, int p_index) { return is_hole(p_batch.transforms.ptr() + p_index * STRIDE); }
 	static Transform3D _get_local_transform(const Batch &p_batch, int p_index);
 	static Vector3 _get_local_origin(const Batch &p_batch, int p_index);
 	static real_t _get_cell_distance(const Cell *p_cell, const Vector3 &p_position);
@@ -189,14 +195,25 @@ private:
 	static void _for_each_block(Cell *p_cell, F &p_function);
 
 	void _types_changed();
+	void _load_data();
+	void _unload_data();
+	void _update_data_batch(int64_t p_batch, const LocalVector<int> &p_indices);
+	void _data_changed(const PackedInt64Array &p_instances);
 
 protected:
 	static void _bind_methods();
 	void _notification(int p_what);
 
 public:
+#ifdef TOOLS_ENABLED
+	static Camera3D *(*get_editor_camera_func)(); // Used by the editor.
+#endif // TOOLS_ENABLED
+
 	void set_types(const TypedArray<InstanceMapType> &p_types);
 	TypedArray<InstanceMapType> get_types() const { return types; }
+
+	void set_data(const Ref<InstanceMapData> &p_data);
+	Ref<InstanceMapData> get_data() const { return data; }
 
 	void set_distance_scale(real_t p_scale);
 	real_t get_distance_scale() const { return distance_scale; }
@@ -205,6 +222,8 @@ public:
 	int get_max_updates_per_frame() const { return max_updates_per_frame; }
 
 	static PackedFloat32Array pack_transforms(const TypedArray<Transform3D> &p_transforms);
+	static bool is_hole(const float *p_transform);
+	static Error check_transforms(const PackedFloat32Array &p_transforms);
 	static int64_t make_instance_id(int64_t p_batch, int64_t p_index);
 	static int64_t get_instance_batch(int64_t p_instance);
 	static int get_instance_index(int64_t p_instance);
@@ -244,6 +263,8 @@ public:
 	int64_t get_instance_from_body(const RID &p_body) const;
 	int get_collider_count() const { return colliders.size(); }
 #endif // PHYSICS_3D_DISABLED
+
+	PackedStringArray get_configuration_warnings() const override;
 
 	~InstanceMap3D();
 };

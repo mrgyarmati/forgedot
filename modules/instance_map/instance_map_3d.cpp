@@ -48,13 +48,18 @@ static constexpr uint32_t STATE_VERSION = 1;
 static constexpr int64_t STATE_HEADER_SIZE = 12;
 static constexpr int64_t STATE_ENTRY_SIZE = 8;
 
+static constexpr int64_t MAX_BUILT_IN_INSTANCES = 2000;
+
+#ifdef TOOLS_ENABLED
+Camera3D *(*InstanceMap3D::get_editor_camera_func)() = nullptr;
+#endif // TOOLS_ENABLED
+
 // Instance data.
 
-bool InstanceMap3D::_is_hole(const Batch &p_batch, int p_index) {
-	const float *t = p_batch.transforms.ptr() + p_index * STRIDE;
+bool InstanceMap3D::is_hole(const float *p_transform) {
 	for (int row = 0; row < 3; row++) {
 		for (int column = 0; column < 3; column++) {
-			if (t[row * 4 + column] != 0.0f) {
+			if (p_transform[row * 4 + column] != 0.0f) {
 				return false;
 			}
 		}
@@ -62,9 +67,26 @@ bool InstanceMap3D::_is_hole(const Batch &p_batch, int p_index) {
 	return true;
 }
 
-Transform3D InstanceMap3D::_get_local_transform(const Batch &p_batch, int p_index) {
-	const float *t = p_batch.transforms.ptr() + p_index * STRIDE;
+static Transform3D unpack_transform(const float *p_transform) {
+	const float *t = p_transform;
 	return Transform3D(Basis(t[0], t[1], t[2], t[4], t[5], t[6], t[8], t[9], t[10]), Vector3(t[3], t[7], t[11]));
+}
+
+Error InstanceMap3D::check_transforms(const PackedFloat32Array &p_transforms) {
+	ERR_FAIL_COND_V_MSG(p_transforms.size() % STRIDE != 0, ERR_INVALID_DATA, "The transforms must have 12 floats per instance.");
+	const float *r = p_transforms.ptr();
+	for (int64_t i = 0; i < p_transforms.size(); i++) {
+		// Written so that NaN fails too.
+		ERR_FAIL_COND_V_MSG(!(Math::abs(r[i]) <= MAX_COORDINATE), ERR_INVALID_DATA, vformat("Instance %d has an invalid transform.", i / STRIDE));
+	}
+	for (int64_t i = 0; i < p_transforms.size(); i += STRIDE) {
+		ERR_FAIL_COND_V_MSG(!is_hole(r + i) && unpack_transform(r + i).basis.determinant() == 0.0, ERR_INVALID_DATA, vformat("Instance %d has a scale of zero on some axes only.", i / STRIDE));
+	}
+	return OK;
+}
+
+Transform3D InstanceMap3D::_get_local_transform(const Batch &p_batch, int p_index) {
+	return unpack_transform(p_batch.transforms.ptr() + p_index * STRIDE);
 }
 
 Vector3 InstanceMap3D::_get_local_origin(const Batch &p_batch, int p_index) {
@@ -122,13 +144,11 @@ Error InstanceMap3D::add_batch(int64_t p_batch, int p_type, const PackedFloat32A
 	ERR_FAIL_COND_V(p_batch < 0 || p_batch >= MAX_BATCHES, ERR_INVALID_PARAMETER);
 	ERR_FAIL_INDEX_V(p_type, (int)type_cache.size(), ERR_INVALID_PARAMETER);
 	ERR_FAIL_COND_V_MSG(batch_slots.has(p_batch), ERR_ALREADY_EXISTS, vformat("Batch %d already exists.", p_batch));
-	ERR_FAIL_COND_V_MSG(p_transforms.size() % STRIDE != 0, ERR_INVALID_DATA, "The transforms must have 12 floats per instance.");
 	const int64_t count = p_transforms.size() / STRIDE;
 	ERR_FAIL_COND_V_MSG(count > MAX_BATCH_SIZE, ERR_INVALID_DATA, vformat("A batch can have at most %d instances.", MAX_BATCH_SIZE));
-	const float *r = p_transforms.ptr();
-	for (int64_t i = 0; i < p_transforms.size(); i++) {
-		// Written so that NaN fails too.
-		ERR_FAIL_COND_V_MSG(!(Math::abs(r[i]) <= MAX_COORDINATE), ERR_INVALID_DATA, vformat("Instance %d has an invalid transform.", i / STRIDE));
+	const Error error = check_transforms(p_transforms);
+	if (error != OK) {
+		return error;
 	}
 
 	Batch *batch = memnew(Batch);
@@ -136,12 +156,6 @@ Error InstanceMap3D::add_batch(int64_t p_batch, int p_type, const PackedFloat32A
 	batch->type = p_type;
 	batch->count = count;
 	batch->transforms = p_transforms;
-	for (int i = 0; i < count; i++) {
-		if (!_is_hole(*batch, i) && _get_local_transform(*batch, i).basis.determinant() == 0.0) {
-			memdelete(batch);
-			ERR_FAIL_V_MSG(ERR_INVALID_DATA, vformat("Instance %d has a scale of zero on some axes only.", i));
-		}
-	}
 
 	InstanceRef ref;
 	if (free_slots.is_empty()) {
@@ -772,7 +786,15 @@ void InstanceMap3D::_update_drawing() {
 	if (instance_count == 0 && !draw_dirty) {
 		return;
 	}
-	const Camera3D *camera = get_viewport()->get_camera_3d();
+	const Camera3D *camera = nullptr;
+#ifdef TOOLS_ENABLED
+	if (is_part_of_edited_scene()) {
+		camera = get_editor_camera_func ? get_editor_camera_func() : nullptr;
+	} else
+#endif // TOOLS_ENABLED
+	{
+		camera = get_viewport()->get_camera_3d();
+	}
 	if (!camera || !is_visible_in_tree()) {
 		return;
 	}
@@ -981,6 +1003,112 @@ void InstanceMap3D::set_types(const TypedArray<InstanceMapType> &p_types) {
 			type->connect_changed(changed, CONNECT_REFERENCE_COUNTED);
 		}
 	}
+	_load_data();
+}
+
+// Adds the batches of the data that aren't known yet and whose type exists.
+void InstanceMap3D::_load_data() {
+	if (data.is_null()) {
+		return;
+	}
+	for (const int64_t id : data->get_batches()) {
+		const int type = data->get_batch_type(id);
+		if (!data_batches.has(id) && type < (int)type_cache.size() && add_batch(id, type, data->get_batch_transforms(id)) == OK) {
+			data_batches.insert(id);
+		}
+	}
+}
+
+void InstanceMap3D::_unload_data() {
+	for (const int64_t id : data_batches) {
+		if (has_batch(id)) {
+			remove_batch(id);
+		}
+	}
+	data_batches.clear();
+}
+
+// Replaces a loaded batch by its current version in the data, which differs only at the given indices.
+void InstanceMap3D::_update_data_batch(int64_t p_batch, const LocalVector<int> &p_indices) {
+	InstanceRef ref;
+	ref.slot = batch_slots[p_batch];
+	Batch &batch = *batches[ref.slot];
+	const auto get_layer = [&](int p_index) {
+		return _layer(batch.type, !removed.is_empty() && removed.has(make_instance_id(p_batch, p_index)));
+	};
+	for (const int index : p_indices) {
+		if (index >= batch.count || _is_hole(batch, index)) {
+			continue;
+		}
+		ref.index = index;
+		_remove_ref(_get_local_origin(batch, index), get_layer(index), ref, true);
+		instance_count--;
+#ifndef PHYSICS_3D_DISABLED
+		_free_collider(make_instance_id(p_batch, index));
+#endif // PHYSICS_3D_DISABLED
+	}
+	batch.transforms = data->get_batch_transforms(p_batch);
+	batch.count = batch.transforms.size() / STRIDE;
+	for (const int index : p_indices) {
+		if (_is_hole(batch, index)) {
+			continue;
+		}
+		ref.index = index;
+		_add_ref(_get_local_origin(batch, index), get_layer(index), ref, true);
+		instance_count++;
+	}
+#ifndef PHYSICS_3D_DISABLED
+	colliders_dirty = true;
+#endif // PHYSICS_3D_DISABLED
+}
+
+void InstanceMap3D::_data_changed(const PackedInt64Array &p_instances) {
+	if (p_instances.is_empty()) {
+		_unload_data();
+	} else {
+		PackedInt64Array ids = p_instances;
+		ids.sort();
+		LocalVector<int> indices;
+		for (int64_t i = 0; i < ids.size(); i++) {
+			const int64_t batch = get_instance_batch(ids[i]);
+			if (i == 0 || ids[i] != ids[i - 1]) {
+				indices.push_back(get_instance_index(ids[i]));
+			}
+			if (i + 1 == ids.size() || get_instance_batch(ids[i + 1]) != batch) {
+				if (data_batches.has(batch) && has_batch(batch)) {
+					_update_data_batch(batch, indices);
+				}
+				indices.clear();
+			}
+		}
+	}
+	_load_data();
+	update_configuration_warnings();
+}
+
+void InstanceMap3D::set_data(const Ref<InstanceMapData> &p_data) {
+	if (data == p_data) {
+		return;
+	}
+	const Callable changed = callable_mp(this, &InstanceMap3D::_data_changed);
+	if (data.is_valid()) {
+		data->disconnect(SNAME("instances_changed"), changed);
+	}
+	_unload_data();
+	data = p_data;
+	if (data.is_valid()) {
+		data->connect(SNAME("instances_changed"), changed);
+	}
+	_load_data();
+	update_configuration_warnings();
+}
+
+PackedStringArray InstanceMap3D::get_configuration_warnings() const {
+	PackedStringArray warnings = Node3D::get_configuration_warnings();
+	if (data.is_valid() && data->is_built_in() && data->get_instance_count() > MAX_BUILT_IN_INSTANCES) {
+		warnings.push_back(RTR("The placed instances are saved inside the scene file, which makes it large and slow to save. Save the Data property as a separate \".res\" file."));
+	}
+	return warnings;
 }
 
 void InstanceMap3D::set_distance_scale(real_t p_scale) {
@@ -996,12 +1124,11 @@ void InstanceMap3D::_notification(int p_what) {
 	switch (p_what) {
 		case NOTIFICATION_ENTER_WORLD: {
 			set_notify_transform(true);
-			if (!Engine::get_singleton()->is_editor_hint()) {
-				set_process_internal(true);
+			set_process_internal(true);
 #ifndef PHYSICS_3D_DISABLED
-				set_physics_process_internal(true);
+			// Colliders are for the running game. The editor would only waste time on them.
+			set_physics_process_internal(!Engine::get_singleton()->is_editor_hint());
 #endif // PHYSICS_3D_DISABLED
-			}
 		} break;
 
 		case NOTIFICATION_EXIT_WORLD: {
@@ -1046,6 +1173,8 @@ void InstanceMap3D::_notification(int p_what) {
 void InstanceMap3D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_types", "types"), &InstanceMap3D::set_types);
 	ClassDB::bind_method(D_METHOD("get_types"), &InstanceMap3D::get_types);
+	ClassDB::bind_method(D_METHOD("set_data", "data"), &InstanceMap3D::set_data);
+	ClassDB::bind_method(D_METHOD("get_data"), &InstanceMap3D::get_data);
 	ClassDB::bind_method(D_METHOD("set_distance_scale", "scale"), &InstanceMap3D::set_distance_scale);
 	ClassDB::bind_method(D_METHOD("get_distance_scale"), &InstanceMap3D::get_distance_scale);
 	ClassDB::bind_method(D_METHOD("set_max_updates_per_frame", "instances"), &InstanceMap3D::set_max_updates_per_frame);
@@ -1078,6 +1207,7 @@ void InstanceMap3D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_drawn_multimesh_count"), &InstanceMap3D::get_drawn_multimesh_count);
 
 	ADD_PROPERTY(PropertyInfo(Variant::ARRAY, "types", PROPERTY_HINT_ARRAY_TYPE, MAKE_RESOURCE_TYPE_HINT(InstanceMapType::get_class_static())), "set_types", "get_types");
+	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "data", PROPERTY_HINT_RESOURCE_TYPE, InstanceMapData::get_class_static()), "set_data", "get_data");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "distance_scale", PROPERTY_HINT_RANGE, "0.1,4,0.05,or_greater"), "set_distance_scale", "get_distance_scale");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "max_updates_per_frame", PROPERTY_HINT_RANGE, "1000,100000,1000,or_greater"), "set_max_updates_per_frame", "get_max_updates_per_frame");
 

@@ -8,3 +8,6 @@ env_instance_map = env_modules.Clone()
 
 # Godot source files
 env_instance_map.add_source_files(env.modules_sources, "*.cpp")
+
+if env.editor_build:
+    env_instance_map.add_source_files(env.modules_sources, "editor/*.cpp")
