@@ -530,4 +530,5 @@
 /modules/instance_map/**/*.py                 @petergyarmati @godotengine/buildsystem
 /modules/instance_map/**/SCsub                @petergyarmati @godotengine/buildsystem
 /modules/instance_map/doc_classes/            @petergyarmati @godotengine/documentation
+/modules/instance_map/editor/                 @petergyarmati @godotengine/editor
 /modules/instance_map/tests/                  @petergyarmati @godotengine/tests

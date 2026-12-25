@@ -5,7 +5,7 @@
 	</brief_description>
 	<description>
 		InstanceMap3D handles hundreds of thousands of static objects, such as trees, rocks and plants, without a node for each one. Unlike a single [MultiMesh], it culls instances and picks their level of detail in groups by distance from the current camera, gives every instance a permanent ID, and creates colliders only where they are needed.
-		Instances are added in batches. An instance's ID is made from the number you choose for its batch and its index in that batch. It is therefore the same on every computer and in every session, provided that the batches are the same.
+		Instances are added in batches with [method add_batch], or placed in the editor. An instance's ID is made from the number you choose for its batch and its index in that batch. It is therefore the same on every computer and in every session, provided that the batches are the same.
 		[codeblock]
 		@onready var map: InstanceMap3D = $InstanceMap3D
 
@@ -27,7 +27,8 @@
 				add_child(tree)
 		[/codeblock]
 		Removed instances are remembered by ID, even while their batch isn't loaded. Use [method get_state] and [method set_state] to save them, or to send them to a player who joins. This node doesn't send anything over the network by itself. In a multiplayer game, let the server decide, and call [method remove_instance] and [method restore_instance] on every peer.
-		[b]Note:[/b] Instances are only added at run time. They aren't saved with the scene or shown in the editor.
+		Instances can also be placed by hand. Select this node in the 3D editor and use the paint and erase buttons in the toolbar. They are stored in [member data], keep their IDs through every edit, and can be used together with batches added by code.
+		[b]Note:[/b] Batches added by code aren't saved with the scene. In the editor, they are only shown if they are added by a [code]@tool[/code] script.
 		[b]Note:[/b] Distances to the camera and to collision targets are horizontal, and the node's own scale isn't taken into account. Leave its scale at [code]1[/code].
 		[b]Note:[/b] Level of detail follows the current [Camera3D] of this node's viewport. Other viewports show the same meshes.
 	</description>
@@ -40,7 +41,7 @@
 			<param index="1" name="type" type="int" />
 			<param index="2" name="transforms" type="PackedFloat32Array" />
 			<description>
-				Adds instances of the type at index [param type] in [member types]. [param batch] is a number of your choice from [code]0[/code] to [code]4294967295[/code] that isn't in use yet. A batch can have up to 1,048,576 instances.
+				Adds instances of the type at index [param type] in [member types]. [param batch] is a number of your choice from [code]0[/code] to [code]4294967295[/code] that isn't in use yet. Numbers from [code]2147483648[/code] upwards are used by [member data], so choose smaller ones. A batch can have up to 1,048,576 instances.
 				[param transforms] has 12 numbers per instance, in the same order as [member MultiMesh.buffer], relative to this node. See also [method pack_transforms].
 				To delete an instance from a world that players have saves for, set its 12 numbers to [code]0[/code] instead of taking it out, because taking it out changes the IDs of the instances after it. Add new instances at the end.
 			</description>
@@ -55,7 +56,7 @@
 		<method name="clear">
 			<return type="void" />
 			<description>
-				Removes all batches and forgets which instances were removed.
+				Removes all batches and forgets which instances were removed. This includes the batches from [member data], which only come back when [member data] is set again. The resource itself isn't changed.
 			</description>
 		</method>
 		<method name="find_instances" qualifiers="const">
@@ -220,6 +221,9 @@
 		</member>
 		<member name="collision_layer" type="int" setter="set_collision_layer" getter="get_collision_layer" default="1">
 			The physics layers that the colliders are in.
+		</member>
+		<member name="data" type="InstanceMapData" setter="set_data" getter="get_data">
+			The instances that were placed in the editor. Changes to this resource show up at once. The editor creates it when you start painting. For large maps, save it as a separate [code].res[/code] file, which keeps the scene file small.
 		</member>
 		<member name="distance_scale" type="float" setter="set_distance_scale" getter="get_distance_scale" default="1.0">
 			Multiplies all distances in [member types]. Lower it to run better on weak computers.

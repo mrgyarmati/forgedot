@@ -31,16 +31,26 @@
 #include "register_types.h"
 
 #include "instance_map_3d.h"
+#include "instance_map_data.h"
 #include "instance_map_type.h"
 
 #include "core/object/class_db.h"
 
+#ifdef TOOLS_ENABLED
+#include "editor/instance_map_editor_plugin.h"
+#endif // TOOLS_ENABLED
+
 void initialize_instance_map_module(ModuleInitializationLevel p_level) {
-	if (p_level != MODULE_INITIALIZATION_LEVEL_SCENE) {
-		return;
+	if (p_level == MODULE_INITIALIZATION_LEVEL_SCENE) {
+		GDREGISTER_CLASS(InstanceMapType);
+		GDREGISTER_CLASS(InstanceMapData);
+		GDREGISTER_CLASS(InstanceMap3D);
 	}
-	GDREGISTER_CLASS(InstanceMapType);
-	GDREGISTER_CLASS(InstanceMap3D);
+#ifdef TOOLS_ENABLED
+	if (p_level == MODULE_INITIALIZATION_LEVEL_EDITOR) {
+		EditorPlugins::add_by_type<InstanceMapEditorPlugin>();
+	}
+#endif // TOOLS_ENABLED
 }
 
 void uninitialize_instance_map_module(ModuleInitializationLevel p_level) {
