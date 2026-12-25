@@ -28,6 +28,10 @@ In `version.py`, `website` must stay the repository URL, because the editor deri
 its issue tracker and source code links from it. Do not add comments or blank lines
 to that file: the Android build expects `key = value` on every line.
 
+Forgedot's version number, such as 4.8.1-f1, goes in the same places.
+[RELEASES.md](RELEASES.md#how-versions-work) explains it, and lists where Godot's
+version format has to stay.
+
 In C++ code, use `GODOT_VERSION_NAME` and `GODOT_VERSION_WEBSITE` instead of
 writing the name or the repository URL out.
 

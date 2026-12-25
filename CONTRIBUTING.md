@@ -47,6 +47,8 @@ Open pull requests against Forgedot's `4.8` branch. Please make sure that:
   and the numbers before and after.
 - Code passes the style checks: `pip install pre-commit`, then
   `pre-commit run --all-files`.
+- Changes that users will notice are listed in [RELEASES.md](RELEASES.md), in the
+  section of the next release.
 - Any use of AI is disclosed and described.
 
 Automated checks run once for each update to a pull request, and again on `4.8`

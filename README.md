@@ -18,13 +18,16 @@ drawing and streaming very large amounts of content.
 
 ## Status
 
-Forgedot is at an early stage. **None of its planned engine features have been
-merged yet**, so today it behaves like Godot 4.8 with a different name. There are
-no binary downloads; you need to [build it from source](#building-from-source).
+Forgedot is at an early stage. Its versions look like **4.8.1-f1**: the Godot
+version that it is based on, followed by the number of the Forgedot release.
+[RELEASES.md](RELEASES.md) lists what is new in each one.
+
+Downloads are on the [releases page](https://github.com/mrgyarmati/forgedot/releases).
+If there is none for your platform, [build it from source](#building-from-source).
 
 | Feature | What it is for | Status |
 | --- | --- | --- |
-| Large-scale instancing | Drawing 100,000 or more individually removable objects, such as trees and rocks, with stable IDs, saved changes, and collision only where it is needed | In development |
+| Large-scale instancing (`InstanceMap3D`) | Drawing 100,000 or more individually removable objects, such as trees and rocks, with stable IDs, saved changes, and collision only where it is needed | Available, in active development |
 | World streaming | Loading and unloading parts of a large world around one or more players | Planned |
 
 Forgedot only takes on features that are useful to many kinds of games.
@@ -47,8 +50,9 @@ Game-specific rules belong in game projects, not in the engine.
   set **Interface > Theme > Look** to **Godot** in the Editor Settings. A Godot
   editor that shares these settings keeps its own look either way.
 - **Export templates:** build them from the same Forgedot commit as your editor.
-  Official Godot templates do not contain Forgedot's features, and the two are
-  not told apart when they have the same version number.
+  Official Godot templates do not contain Forgedot's features. The editor only
+  compares the Godot version, so it does not warn about them or about templates
+  from another Forgedot release.
 
 ## Building from source
 
