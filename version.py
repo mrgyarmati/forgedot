@@ -1,9 +1,9 @@
 short_name = "godot"
-name = "Godot Engine"
+name = "Forgedot"
 major = 4
 minor = 8
 patch = 1
 status = "rc"
 module_config = ""
-website = "https://godotengine.org"
+website = "https://github.com/mrgyarmati/forgedot"
 docs = "4.8"

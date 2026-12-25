@@ -1,11 +1,12 @@
-#define MyAppName "Godot Engine"
+#define MyAppName "Forgedot"
 #define MyAppVersion "4.8.1"
-#define MyAppPublisher "Godot Engine contributors"
-#define MyAppURL "https://godotengine.org/"
-#define MyAppExeName "godot.exe"
+#define MyAppPublisher "Forgedot contributors"
+#define MyAppURL "https://github.com/mrgyarmati/forgedot"
+#define MyAppExeName "forgedot.exe"
 
 [Setup]
-AppId={{60D07AAA-400E-40F5-B073-A796C34D9D78}
+; Unique to Forgedot, so that installing it does not replace an existing Godot installation.
+AppId={{7CAACFE6-BB65-456A-8D00-E216D2ADA782}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 ; Don't add "version {version}" to the installed app name in the Add/Remove Programs
@@ -15,16 +16,16 @@ AppPublisher={#MyAppPublisher}
 AppPublisherURL={#MyAppURL}
 AppSupportURL={#MyAppURL}
 AppUpdatesURL={#MyAppURL}
-AppComments=Godot Engine editor
+AppComments=Forgedot editor
 ChangesEnvironment=yes
-DefaultDirName={localappdata}\Godot
-DefaultGroupName=Godot Engine
+DefaultDirName={localappdata}\Forgedot
+DefaultGroupName=Forgedot
 AllowNoIcons=yes
 UninstallDisplayIcon={app}\{#MyAppExeName}
 #ifdef App32Bit
-  OutputBaseFilename=godot-setup-x86
+  OutputBaseFilename=forgedot-setup-x86
 #else
-  OutputBaseFilename=godot-setup-x86_64
+  OutputBaseFilename=forgedot-setup-x86_64
   ArchitecturesAllowed=x64
   ArchitecturesInstallIn64BitMode=x64
 #endif
@@ -37,7 +38,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
-Name: "modifypath"; Description: "Add Godot to PATH environment variable"
+Name: "modifypath"; Description: "Add Forgedot to PATH environment variable"
 
 [Files]
 Source: "{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
