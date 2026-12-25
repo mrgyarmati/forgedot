@@ -1,5 +1,12 @@
 # Forgedot
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="misc/logo/logo_on_dark.svg">
+    <img src="misc/logo/logo.svg" width="400" alt="Forgedot logo">
+  </picture>
+</p>
+
 **Forgedot is an independent fork of [Godot Engine](https://godotengine.org) 4.8
 for games with large, dense 3D worlds.** It keeps Godot's editor, project format,
 and scripting APIs. Its goal is to add general-purpose engine features for
