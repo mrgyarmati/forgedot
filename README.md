@@ -1,76 +1,135 @@
-# Godot Engine
+# Forgedot
 
-<p align="center">
-  <a href="https://godotengine.org">
-    <img src="misc/logo/logo_outlined.svg" width="400" alt="Godot Engine logo">
-  </a>
-</p>
+**Forgedot is an independent fork of [Godot Engine](https://godotengine.org) 4.8
+for games with large, dense 3D worlds.** It keeps Godot's editor, project format,
+and scripting APIs. Its goal is to add general-purpose engine features for
+drawing and streaming very large amounts of content.
 
-## 2D and 3D cross-platform game engine
+> [!NOTE]
+> Forgedot is not affiliated with or endorsed by the Godot Foundation. For the
+> official engine, visit [godotengine.org](https://godotengine.org).
 
-**[Godot Engine](https://godotengine.org) is a feature-packed, cross-platform
-game engine to create 2D and 3D games from a unified interface.** It provides a
-comprehensive set of [common tools](https://godotengine.org/features), so that
-users can focus on making games without having to reinvent the wheel. Games can
-be exported with one click to a number of platforms, including the major desktop
-platforms (Linux, macOS, Windows), mobile platforms (Android, iOS), as well as
-Web-based platforms and [consoles](https://godotengine.org/consoles).
+## Status
 
-## Free, open source and community-driven
+Forgedot is at an early stage. **None of its planned engine features have been
+merged yet**, so today it behaves like Godot 4.8 with a different name. There are
+no binary downloads; you need to [build it from source](#building-from-source).
 
-Godot is completely free and open source under the very permissive [MIT license](https://godotengine.org/license).
-No strings attached, no royalties, nothing. The users' games are theirs, down
-to the last line of engine code. Godot's development is fully independent and
-community-driven, empowering users to help shape their engine to match their
-expectations. It is supported by the [Godot Foundation](https://godot.foundation/)
-not-for-profit.
+| Feature | What it is for | Status |
+| --- | --- | --- |
+| Large-scale instancing | Drawing 100,000 or more individually removable objects, such as trees and rocks, with stable IDs, saved changes, and collision only where it is needed | In development |
+| World streaming | Loading and unloading parts of a large world around one or more players | Planned |
 
-Before being open sourced in [February 2014](https://github.com/godotengine/godot/commit/0b806ee0fc9097fa7bda7ac0109191c9c5e0a1ac),
-Godot had been developed by [Juan Linietsky](https://github.com/reduz) and
-[Ariel Manzur](https://github.com/punto-) for several years as an in-house
-engine, used to publish several work-for-hire titles.
+Forgedot only takes on features that are useful to many kinds of games.
+Game-specific rules belong in game projects, not in the engine.
 
-![Screenshot of a 3D scene in the Godot Engine editor](https://raw.githubusercontent.com/godotengine/godot-design/master/screenshots/editor_tps_demo_1920x1080.jpg)
+## Compatibility with Godot
 
-## Getting the engine
+- **Projects:** Forgedot is based on the Godot 4.8 branch and uses the same
+  `project.godot`, scene, and resource formats. Once a project uses a
+  Forgedot-only feature, stock Godot can no longer fully load it. Keep your
+  project in version control.
+- **Add-ons and scripts:** class names, scripting APIs, the GDExtension
+  interface, and the C# `Godot` namespace are unchanged.
+- **Settings and data folders:** Forgedot uses the same folders as Godot, so both
+  editors share editor settings, the project list, and `user://` data. To give
+  Forgedot its own editor settings and project list, create an empty file named
+  `._sc_` next to its executable. This turns on Godot's
+  [self-contained mode](https://docs.godotengine.org/en/4.8/tutorials/io/data_paths.html#self-contained-mode).
+- **Export templates:** build them from the same Forgedot commit as your editor.
+  Official Godot templates do not contain Forgedot's features, and the two are
+  not told apart when they have the same version number.
 
-### Binary downloads
+## Building from source
 
-Official binaries for the Godot editor and the export templates can be found
-[on the Godot website](https://godotengine.org/download).
+Forgedot builds exactly like Godot, and the `godot.*` file names of the binaries
+are unchanged. You need:
 
-### Compiling from source
+- Git
+- Python 3.10 or later
+- [SCons](https://scons.org) 4.4 or later, plus the `zstandard` module on Python
+  3.13 and earlier: `python -m pip install scons zstandard`
+- A C++17 compiler: GCC 11+, Clang 9+, Xcode 16+, or Visual Studio 2019 16.11+
 
-[See the official docs](https://docs.godotengine.org/en/latest/engine_details/development/compiling)
-for compilation instructions for every supported platform.
+The Godot manual lists the remaining dependencies for
+[Windows](https://docs.godotengine.org/en/4.8/engine_details/development/compiling/compiling_for_windows.html),
+[Linux and *BSD](https://docs.godotengine.org/en/4.8/engine_details/development/compiling/compiling_for_linuxbsd.html),
+[macOS](https://docs.godotengine.org/en/4.8/engine_details/development/compiling/compiling_for_macos.html),
+and [every other platform](https://docs.godotengine.org/en/4.8/engine_details/development/compiling/index.html).
 
-## Community and contributing
+### 1. Get the source
 
-Godot is not only an engine but an ever-growing community of users and engine
-developers. The main community channels are listed [on the homepage](https://godotengine.org/community).
+Development happens on the `4.8` branch:
 
-The best way to get in touch with the core engine developers is to join the
-[Godot Contributors Chat](https://chat.godotengine.org).
+```sh
+git clone --branch 4.8 https://github.com/mrgyarmati/forgedot.git
+cd forgedot
+```
 
-To get started contributing to the project, see the [contributing guide](CONTRIBUTING.md).
-This document also includes guidelines for reporting bugs.
+### 2. Build the editor
 
-## Documentation and demos
+**Windows**
 
-The official documentation is hosted on [Read the Docs](https://docs.godotengine.org).
-It is maintained by the Godot community in its own [GitHub repository](https://github.com/godotengine/godot-docs).
+```sh
+python misc/scripts/install_d3d12_sdk_windows.py
+scons platform=windows target=editor
+```
 
-The [class reference](https://docs.godotengine.org/en/latest/classes/)
-is also accessible from the Godot editor.
+The first command downloads the Direct3D 12 dependencies. To build without
+Direct3D 12, skip it and add `d3d12=no` to the second command.
 
-We also maintain official demos in their own [GitHub repository](https://github.com/godotengine/godot-demo-projects)
-as well as the [Asset Store](https://store.godotengine.org/).
+**Linux and *BSD**
 
-There are also a number of other
-[learning resources](https://docs.godotengine.org/en/latest/community/tutorials.html)
-provided by the community, such as text and video tutorials, demos, etc.
-Consult the [community channels](https://godotengine.org/community)
-for more information.
+```sh
+scons platform=linuxbsd target=editor
+```
 
-[![Code Triagers Badge](https://www.codetriage.com/godotengine/godot/badges/users.svg)](https://www.codetriage.com/godotengine/godot)
-[![Translate on Weblate](https://hosted.weblate.org/widgets/godot-engine/-/godot/svg-badge.svg)](https://hosted.weblate.org/engage/godot-engine/?utm_source=widget)
+**macOS**
+
+```sh
+scons platform=macos target=editor
+```
+
+macOS builds also need the Vulkan SDK, which
+`misc/scripts/install_vulkan_sdk_macos.sh` installs. To build without Vulkan, add
+`vulkan=no`.
+
+The finished editor is in the `bin` folder. Screen reader support is optional: to
+include it, run `python misc/scripts/install_accesskit.py` before building.
+
+### 3. Build export templates
+
+To export a game, build both templates for each platform you target:
+
+```sh
+scons platform=windows target=template_debug
+scons platform=windows target=template_release
+```
+
+Then select them under **Custom Template** in the editor's export preset.
+
+## Documentation
+
+The [Godot 4.8 manual](https://docs.godotengine.org/en/4.8/) and
+[class reference](https://docs.godotengine.org/en/4.8/classes/) apply to
+Forgedot. Features that Forgedot adds are documented in the class reference built
+into the editor, and are listed in the [Status](#status) table once merged.
+
+## Contributing
+
+Bug reports and pull requests are welcome. Start with the
+[contributing guide](CONTRIBUTING.md), which also explains when a report belongs
+with Godot instead.
+
+## License and credits
+
+Forgedot is free and open source under the same [MIT license](LICENSE.txt) as
+Godot Engine. It is built on the work of Juan Linietsky, Ariel Manzur, and the
+Godot Engine [contributors](AUTHORS.md). Third-party components are listed in
+[COPYRIGHT.txt](COPYRIGHT.txt).
+
+If Forgedot is useful to you, please consider
+[supporting Godot's development](https://fund.godotengine.org).
+
+Godot's name and logo are trademarks of the Godot Foundation. See
+[BRANDING.md](BRANDING.md) for how Forgedot handles them.

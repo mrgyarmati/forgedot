@@ -1,0 +1,50 @@
+# Branding
+
+Forgedot is an independent fork of Godot Engine. This page explains where
+Forgedot uses its own name, where it keeps Godot's, and why. Read it before
+merging upstream changes or distributing builds.
+
+## Rules
+
+The Godot Foundation's
+[trademark policy](https://godot.foundation/policies-and-procedures/trademark-policy)
+is separate from the MIT license that covers the source code. In short:
+
+- Godot's name may be used to describe what Forgedot is based on, but not as
+  Forgedot's own name.
+- Godot's logo, or anything derived from it, may not be Forgedot's logo.
+- Nothing may suggest that the Godot Foundation makes or endorses Forgedot.
+
+The license and copyright notices are not branding. Never remove or rename them.
+
+## What uses the Forgedot name
+
+Anything that tells a user which product they are running: the engine name in
+`version.py`, window titles, the About dialog, the command-line header, copied
+system information, installer and desktop metadata, and links for reporting bugs
+or viewing engine source code.
+
+In C++ code, use `GODOT_VERSION_NAME` and `GODOT_VERSION_WEBSITE` instead of
+writing the name or the repository URL out.
+
+## What stays as Godot
+
+| Kept | Reason |
+| --- | --- |
+| Class names, C# and Java namespaces, `GODOT_*` macros, `project.godot`, `.godot/` | Projects, add-ons, and GDExtensions depend on them |
+| `short_name` in `version.py` | It names the settings and user data folders |
+| The engine name reported to Vulkan drivers | Drivers may use it to select engine-specific workarounds |
+| Source file, build output, and icon file names | Build tools and upstream merges depend on them |
+| File type names such as "Godot Engine scene" | The formats are Godot's |
+| Other editor messages that mention Godot | They are true of Godot too, and changing them would discard their translations |
+| `LICENSE.txt`, `COPYRIGHT.txt`, `AUTHORS.md`, `DONORS.md`, and source file headers | Legal notices and credit |
+
+## Before distributing builds
+
+These are not done yet:
+
+- **Logo:** the application icons, splash screens, and editor artwork still show
+  Godot's logo. Replace them before publishing binaries.
+- **Application IDs:** Linux, macOS, and Android builds still use Godot's
+  identifiers (`org.godotengine.*`). Packages that install system-wide need their
+  own, or they will conflict with an installed copy of Godot.
