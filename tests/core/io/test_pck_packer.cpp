@@ -107,16 +107,23 @@ TEST_CASE("[PCKPacker] Pack a PCK file with some files and directories") {
 			pck_packer.flush() == OK,
 			"Flushing the PCK should return an OK error code.");
 
+	// The overridden file's data stays in the PCK, so every added file counts towards the size.
+	const uint64_t content_size = FileAccess::get_size(base_dir.path_join("../version.py")) +
+			FileAccess::get_size(base_dir.path_join("../misc/logo/icon.png")) +
+			FileAccess::get_size(base_dir.path_join("../misc/logo/icon.svg")) +
+			FileAccess::get_size(base_dir.path_join("../misc/logo/logo.png"));
+	const uint64_t max_overhead = 4096; // Header, directory, and alignment.
+
 	Error err;
 	Ref<FileAccess> f = FileAccess::open(output_pck_path, FileAccess::READ, &err);
 	CHECK_MESSAGE(
 			err == OK,
 			"The generated non-empty PCK file should be opened successfully.");
 	CHECK_MESSAGE(
-			f->get_length() >= 18000,
+			f->get_length() >= content_size,
 			"The generated non-empty PCK file should be large enough to actually hold the contents specified above.");
 	CHECK_MESSAGE(
-			f->get_length() <= 27000,
+			f->get_length() <= content_size + max_overhead,
 			"The generated non-empty PCK file shouldn't be too large.");
 }
 

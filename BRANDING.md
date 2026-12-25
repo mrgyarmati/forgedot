@@ -43,12 +43,24 @@ writing the name or the repository URL out.
 | Other editor messages that mention Godot | They are true of Godot too, and changing them would discard their translations |
 | `LICENSE.txt`, `COPYRIGHT.txt`, `AUTHORS.md`, `DONORS.md`, and source file headers | Legal notices and credit |
 
+## Logo
+
+`misc/logo/mark.svg` is the full logo, and `misc/logo/mark_small.svg` is a simpler
+version for small icons. All other logo files, application icons, and splash
+screens are generated from these two. To change the logo, replace them and run
+`misc/scripts/generate_branding.py`, which explains what it needs at the top.
+
+The exceptions are the three `misc/dist/document_icons/project*.svg` files, which
+contain a copy of the logo and have to be edited by hand.
+
+When merging upstream changes, keep Forgedot's version of every file that the
+script writes. macOS builds do not include a Liquid Glass icon (`Assets.car`),
+because it can only be compiled with Xcode; they use the regular `.icns` icon.
+
 ## Before distributing builds
 
-These are not done yet:
+This is not done yet:
 
-- **Logo:** the application icons, splash screens, and editor artwork still show
-  Godot's logo. Replace them before publishing binaries.
 - **Application IDs:** Linux, macOS, and Android builds still use Godot's
   identifiers (`org.godotengine.*`). Packages that install system-wide need their
   own, or they will conflict with an installed copy of Godot.
