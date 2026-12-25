@@ -1,5 +1,12 @@
 name: 🔗 GHA
-on: [push, pull_request, merge_group, workflow_dispatch]
+on:
+  # Only the main branch: a push to a pull request's branch already triggers `pull_request`,
+  # and running on both would build every change twice.
+  push:
+    branches: ["4.8"]
+  pull_request:
+  merge_group:
+  workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}|${{ github.ref_name }}
