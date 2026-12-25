@@ -57,6 +57,19 @@ When merging upstream changes, keep Forgedot's version of every file that the
 script writes. macOS builds do not include a Liquid Glass icon (`Assets.car`),
 because it can only be compiled with Xcode; they use the regular `.icns` icon.
 
+## Editor theme
+
+The editor has its own look, which is the default. The `interface/theme/look`
+editor setting switches between it and Godot's. It uses the logo's orange as the
+accent color, and has its own **Default** (dark) and **Light** color presets,
+corner radius, and spacing. All of these values are set in
+`EditorThemeManager::_create_theme_config()`; the widgets themselves are drawn by
+Godot's Modern style, so that upstream changes to it apply to Forgedot too.
+
+With the look set to **Godot**, the editor must look exactly as it does in Godot.
+Forgedot and Godot can share a settings file, so do not add styles or presets with
+new names: Godot would not recognize them.
+
 ## Before distributing builds
 
 This is not done yet:

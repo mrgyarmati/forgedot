@@ -43,6 +43,9 @@ Game-specific rules belong in game projects, not in the engine.
   Forgedot its own editor settings and project list, create an empty file named
   `._sc_` next to its executable. This turns on Godot's
   [self-contained mode](https://docs.godotengine.org/en/4.8/tutorials/io/data_paths.html#self-contained-mode).
+- **Editor theme:** Forgedot has its own look by default. To use Godot's instead,
+  set **Interface > Theme > Look** to **Godot** in the Editor Settings. A Godot
+  editor that shares these settings keeps its own look either way.
 - **Export templates:** build them from the same Forgedot commit as your editor.
   Official Godot templates do not contain Forgedot's features, and the two are
   not told apart when they have the same version number.
