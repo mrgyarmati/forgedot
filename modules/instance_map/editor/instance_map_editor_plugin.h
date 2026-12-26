@@ -47,6 +47,7 @@ class InstanceMapEditorPlugin : public EditorPlugin {
 	GDCLASS(InstanceMapEditorPlugin, EditorPlugin);
 
 	static constexpr int MAX_ATTEMPTS = 1000; // Per dab, to keep large brushes responsive.
+	static constexpr uint64_t MAX_DAB_TIME = 50; // In milliseconds, for the same reason.
 
 	enum Tool {
 		TOOL_NONE,
@@ -72,6 +73,10 @@ class InstanceMapEditorPlugin : public EditorPlugin {
 	RID ring_instance;
 	Ref<StandardMaterial3D> ring_material;
 
+	// Terrain nodes in the edited scene, see InstanceMapGround.
+	LocalVector<ObjectID> ground_nodes;
+	uint64_t ground_nodes_expire = 0;
+
 	// The stroke in progress. It becomes one undoable action when the mouse button is released.
 	bool stroking = false;
 	Vector3 last_dab;
@@ -88,8 +93,9 @@ class InstanceMapEditorPlugin : public EditorPlugin {
 	void _update_type_list();
 	void _update_toolbar();
 
+	void _update_ground_nodes();
 	bool _raycast(const Vector3 &p_from, const Vector3 &p_to, Vector3 &r_position) const;
-	bool _find_ground(Camera3D *p_camera, const Point2 &p_point, Vector3 &r_position, bool &r_on_plane) const;
+	bool _find_ground(Camera3D *p_camera, const Point2 &p_point, Vector3 &r_position, bool &r_on_plane);
 	void _show_ring(const Vector3 &p_position);
 	void _hide_ring();
 
