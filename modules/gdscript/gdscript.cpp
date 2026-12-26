@@ -2876,12 +2876,11 @@ String GDScriptLanguage::_get_global_class_name(const String &p_path, String *r_
 	return c->identifier != nullptr ? String(c->identifier->name) : String();
 }
 
-thread_local GDScriptLanguage::CallLevel *GDScriptLanguage::_call_stack = nullptr;
-thread_local uint32_t GDScriptLanguage::_call_stack_size = 0;
+thread_local GDScriptLanguage::CallStack GDScriptLanguage::_call_stack;
 
 GDScriptLanguage::CallLevel *GDScriptLanguage::_get_stack_level(uint32_t p_level) {
-	ERR_FAIL_UNSIGNED_INDEX_V(p_level, _call_stack_size, nullptr);
-	CallLevel *level = _call_stack; // Start from top
+	ERR_FAIL_UNSIGNED_INDEX_V(p_level, _call_stack.size, nullptr);
+	CallLevel *level = _call_stack.top; // Start from top
 	uint32_t level_index = 0;
 	while (p_level > level_index) {
 		level_index++;
