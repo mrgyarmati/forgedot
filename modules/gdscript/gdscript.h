@@ -420,8 +420,18 @@ class GDScriptLanguage : public ScriptLanguage {
 	static thread_local String _debug_parse_err_file;
 	static thread_local String _debug_error;
 
-	static thread_local CallLevel *_call_stack;
-	static thread_local uint32_t _call_stack_size;
+public:
+	// The per-thread state of the GDScript VM's call stack.
+	// It's a single struct so that each function call has to look up only one thread-local variable.
+	// With MinGW GCC, thread-local variables are emulated, which makes each lookup expensive.
+	struct CallStack {
+		CallLevel *top = nullptr;
+		uint32_t size = 0; // Number of tracked call levels. Always 0 if the call stack isn't tracked.
+		int depth = 0; // Number of nested function calls, counted even if the call stack isn't tracked.
+	};
+
+private:
+	static thread_local CallStack _call_stack;
 	uint32_t _debug_max_call_stack = 0;
 
 	bool track_call_stack = false;
@@ -466,7 +476,7 @@ public:
 	bool debug_break(const String &p_error, bool p_allow_continue = true);
 	bool debug_break_parse(const String &p_file, int p_line, const String &p_error);
 
-	_FORCE_INLINE_ void enter_function(CallLevel *call_level, GDScriptInstance *p_instance, GDScriptFunction *p_function, Variant *p_stack, int *p_ip, int *p_line) {
+	_FORCE_INLINE_ void enter_function(CallStack &p_call_stack, CallLevel *call_level, GDScriptInstance *p_instance, GDScriptFunction *p_function, Variant *p_stack, int *p_ip, int *p_line) {
 		if (!track_call_stack) {
 			return;
 		}
@@ -478,7 +488,7 @@ public:
 		}
 #endif
 
-		if (unlikely(_call_stack_size >= _debug_max_call_stack)) {
+		if (unlikely(p_call_stack.size >= _debug_max_call_stack)) {
 			_debug_error = vformat("Stack overflow (stack size: %s). Check for infinite recursion in your script.", _debug_max_call_stack);
 
 #ifdef DEBUG_ENABLED
@@ -490,13 +500,13 @@ public:
 			return;
 		}
 
-		call_level->prev = _call_stack;
+		call_level->prev = p_call_stack.top;
 
 #if defined(__GNUC__) && !defined(__clang__) && __GNUC__ >= 12
 		GODOT_GCC_WARNING_PUSH_AND_IGNORE("-Wdangling-pointer") // The VM code ensures call_level is not freed while it is in use, so this warning is a false positive for GCC 12+.
 #endif
 
-		_call_stack = call_level;
+		p_call_stack.top = call_level;
 
 #if defined(__GNUC__) && !defined(__clang__) && __GNUC__ >= 12
 		GODOT_GCC_WARNING_POP
@@ -507,10 +517,10 @@ public:
 		call_level->function = p_function;
 		call_level->ip = p_ip;
 		call_level->line = p_line;
-		_call_stack_size++;
+		p_call_stack.size++;
 	}
 
-	_FORCE_INLINE_ void exit_function() {
+	_FORCE_INLINE_ void exit_function(CallStack &p_call_stack) {
 		if (!track_call_stack) {
 			return;
 		}
@@ -522,7 +532,7 @@ public:
 		}
 #endif
 
-		if (unlikely(_call_stack_size == 0)) {
+		if (unlikely(p_call_stack.size == 0)) {
 #ifdef DEBUG_ENABLED
 			if (script_debugger) {
 				_debug_error = "Stack Underflow (Engine Bug)";
@@ -536,14 +546,14 @@ public:
 			return;
 		}
 
-		_call_stack_size--;
-		_call_stack = _call_stack->prev;
+		p_call_stack.size--;
+		p_call_stack.top = p_call_stack.top->prev;
 	}
 
 	virtual Vector<StackInfo> debug_get_current_stack_info() override {
 		Vector<StackInfo> csi;
-		csi.resize(_call_stack_size);
-		CallLevel *cl = _call_stack;
+		csi.resize(_call_stack.size);
+		CallLevel *cl = _call_stack.top;
 		uint32_t idx = 0;
 		while (cl) {
 			csi.write[idx].line = *cl->line;
@@ -571,6 +581,7 @@ public:
 
 	} strings;
 
+	_FORCE_INLINE_ static CallStack &get_call_stack() { return _call_stack; }
 	_FORCE_INLINE_ bool should_track_call_stack() const { return track_call_stack; }
 	_FORCE_INLINE_ bool should_track_locals() const { return track_locals; }
 	_FORCE_INLINE_ int get_global_array_size() const { return global_array.size(); }

@@ -338,7 +338,7 @@ int GDScriptLanguage::debug_get_stack_level_count() const {
 		return 1;
 	}
 
-	return _call_stack_size;
+	return _call_stack.size;
 }
 
 int GDScriptLanguage::debug_get_stack_level_line(int p_level) const {
@@ -346,7 +346,7 @@ int GDScriptLanguage::debug_get_stack_level_line(int p_level) const {
 		return _debug_parse_err_line;
 	}
 
-	ERR_FAIL_INDEX_V(p_level, (int)_call_stack_size, -1);
+	ERR_FAIL_INDEX_V(p_level, (int)_call_stack.size, -1);
 
 	return *(_get_stack_level(p_level)->line);
 }
@@ -356,7 +356,7 @@ String GDScriptLanguage::debug_get_stack_level_function(int p_level) const {
 		return "";
 	}
 
-	ERR_FAIL_INDEX_V(p_level, (int)_call_stack_size, "");
+	ERR_FAIL_INDEX_V(p_level, (int)_call_stack.size, "");
 	GDScriptFunction *func = _get_stack_level(p_level)->function;
 	return func ? func->get_name().string() : "";
 }
@@ -366,7 +366,7 @@ String GDScriptLanguage::debug_get_stack_level_source(int p_level) const {
 		return _debug_parse_err_file;
 	}
 
-	ERR_FAIL_INDEX_V(p_level, (int)_call_stack_size, "");
+	ERR_FAIL_INDEX_V(p_level, (int)_call_stack.size, "");
 	return _get_stack_level(p_level)->function->get_source();
 }
 
@@ -375,7 +375,7 @@ void GDScriptLanguage::debug_get_stack_level_locals(int p_level, List<String> *r
 		return;
 	}
 
-	ERR_FAIL_INDEX(p_level, (int)_call_stack_size);
+	ERR_FAIL_INDEX(p_level, (int)_call_stack.size);
 
 	CallLevel *cl = _get_stack_level(p_level);
 	GDScriptFunction *f = cl->function;
@@ -399,7 +399,7 @@ void GDScriptLanguage::debug_get_stack_level_members(int p_level, List<String> *
 		return;
 	}
 
-	ERR_FAIL_INDEX(p_level, (int)_call_stack_size);
+	ERR_FAIL_INDEX(p_level, (int)_call_stack.size);
 
 	CallLevel *cl = _get_stack_level(p_level);
 	GDScriptInstance *instance = cl->instance;
@@ -424,7 +424,7 @@ ScriptInstance *GDScriptLanguage::debug_get_stack_level_instance(int p_level) {
 		return nullptr;
 	}
 
-	ERR_FAIL_INDEX_V(p_level, (int)_call_stack_size, nullptr);
+	ERR_FAIL_INDEX_V(p_level, (int)_call_stack.size, nullptr);
 
 	return _get_stack_level(p_level)->instance;
 }
