@@ -20,14 +20,25 @@ are explained at the end.
   moving nodes from a scene into the cells at their positions, with undo, and opening
   the cell at the camera.
 
-In a test ride through an 8×8 km world with 3,000 nodes per 256 m cell, the slowest
-frame took 5 ms of main thread time, compared to 21 ms with a script that adds each
-cell at once. This was measured without drawing, on a 4-core cloud computer.
+In test rides through an 8×8 km world on a fast PC (Ryzen 9 5950X, Radeon RX 9070 XT),
+with drawing, no frame took longer than 16.7 ms, the limit for 60 FPS. With 3,000 nodes
+per 256 m cell, the slowest frame took 16.5 ms, compared to 24.9 ms with a script that
+adds each cell at once. With 8 players apart from each other it was 6.9 ms, compared to
+36.1 ms. With few nodes per cell and one player, both are fast enough, and the script
+was sometimes faster.
+
+### Fixed
+
+- Meshes such as `BoxMesh`, when they are used for the first time on several threads at
+  once, could print an error about a missing surface. Loading cells in the background
+  made this more likely.
+- The editor could crash on exit when it closed while it was still generating its class
+  documentation, for example after `--import` with a new version. This fix comes from
+  Godot's development version.
 
 ### Known limits
 
-- `WorldStreamer3D` has not been measured with drawing on a graphics card, or on
-  low-end computers yet.
+- `WorldStreamer3D` has not been measured on low-end computers yet.
 - A single node that is expensive to add, such as one with a large collision mesh, can
   exceed the time limit.
 - Distant cells have no simplified version. Beyond the load distance, nothing is shown.
