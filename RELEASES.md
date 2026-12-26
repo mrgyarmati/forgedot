@@ -8,6 +8,41 @@ the downloads. For the changes that come from Godot itself, see
 [How versions work](#how-versions-work) and [how to make a release](#making-a-release)
 are explained at the end.
 
+## Next release
+
+### New
+
+- **`WorldStreamer3D`** loads and unloads large worlds in square cells around one or
+  more players. Files are loaded and nodes are created in the background, and then
+  added and removed within a time limit per frame. A state can be stored for every
+  cell, so that changes survive unloading and can be saved.
+- **Tools for cells** in the 3D editor: a preview of the cells around the camera,
+  moving nodes from a scene into the cells at their positions, with undo, and opening
+  the cell at the camera.
+
+In test rides through an 8×8 km world on a fast PC (Ryzen 9 5950X, Radeon RX 9070 XT),
+with drawing, no frame took longer than 16.7 ms, the limit for 60 FPS. With 3,000 nodes
+per 256 m cell, the slowest frame took 16.5 ms, compared to 24.9 ms with a script that
+adds each cell at once. With 8 players apart from each other it was 6.9 ms, compared to
+36.1 ms. With few nodes per cell and one player, both are fast enough, and the script
+was sometimes faster.
+
+### Fixed
+
+- Meshes such as `BoxMesh`, when they are used for the first time on several threads at
+  once, could print an error about a missing surface. Loading cells in the background
+  made this more likely.
+- The editor could crash on exit when it closed while it was still generating its class
+  documentation, for example after `--import` with a new version. This fix comes from
+  Godot's development version.
+
+### Known limits
+
+- `WorldStreamer3D` has not been measured on low-end computers yet.
+- A single node that is expensive to add, such as one with a large collision mesh, can
+  exceed the time limit.
+- Distant cells have no simplified version. Beyond the load distance, nothing is shown.
+
 ## 4.8.1-f2
 
 Faster scripts on Windows, and a splash screen that shows what the editor is
