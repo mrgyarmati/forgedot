@@ -31,6 +31,7 @@ A node enters the tree together with everything below it, and that can't be inte
 ## Threads
 
 - The thread that creates nodes has its own message queue, as threads of `ResourceLoader` do. Deferred calls from new nodes then run before the main thread sees them.
+- Files are taken from `ResourceLoader` one frame after they are loaded. Taking them at once can leak them, if the loader's thread is the last one to let go.
 - The main thread never waits for a worker, except when the streamer is deleted or its cells are laid out differently. While it waits, it keeps the rendering server going, because the worker may depend on it.
 - In the editor, only the file is loaded on a worker, because tool scripts don't expect to be created on another thread.
 
@@ -42,7 +43,7 @@ A node enters the tree together with everything below it, and that can't be inte
 
 ## Limits
 
-- One node, or one instance of a scene, is the smallest step. A single node that is expensive to add, such as one with a very large collision mesh, can exceed the time limit.
+- One node, or one instance of a scene, is the smallest step. A single node that is expensive to add can exceed the time limit. The most common case is a large collision mesh, because the physics engine builds it on the main thread: 2,048 triangles took 2 to 3 ms in a test.
 - With the Compatibility renderer, meshes and textures are uploaded on the main thread, outside of the time limit.
 - Cells form a flat grid with one size and one load distance. There are no layers and no simplified versions of distant cells.
 - Targets are followed, not predicted. Fast ones need a longer load distance.

@@ -267,7 +267,7 @@ void WorldStreamerEditorPlugin::_open_cell() {
 		EditorToaster::get_singleton()->popup_str(vformat(TTR("Cell %s has no file yet. Add nodes to the WorldStreamer3D there, and move them into cells."), camera_cell), EditorToaster::SEVERITY_WARNING);
 		return;
 	}
-	EditorNode::get_singleton()->load_scene(path);
+	EditorNode::get_singleton()->open_scene(path);
 }
 
 void WorldStreamerEditorPlugin::_update_toolbar() {
