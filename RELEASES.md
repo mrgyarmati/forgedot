@@ -8,6 +8,37 @@ the downloads. For the changes that come from Godot itself, see
 [How versions work](#how-versions-work) and [how to make a release](#making-a-release)
 are explained at the end.
 
+## 4.8.1-f2
+
+Faster scripts on Windows, and a splash screen that shows what the editor is
+loading. It is based on the same Godot version as 4.8.1-f1.
+
+### New
+
+- **Faster GDScript function calls** in the Windows downloads. In tests with the
+  Windows editor, function calls were 37% faster than in 4.8.1-f1 and 30% faster than
+  in Godot 4.8. Sorting with a script function or lambda was 10 to 14% faster than in
+  4.8.1-f1. Exported games should gain less, which has not been measured.
+- **Loading progress on the splash screen** of the editor and the project manager,
+  with the current step and the version. Exported games are not affected.
+
+### Updating from 4.8.1-f1
+
+Install the export templates of this release again, even if you have those of
+4.8.1-f1. Both use the same folder, so the editor does not notice that the old ones
+are outdated.
+
+### Known limits
+
+- `InstanceMap3D` has not been measured on low-end computers yet.
+- The brush places instances upright and has no slope limit. Single instances can't
+  be selected or moved in the editor yet.
+- The downloads are for 64-bit Windows on Intel and AMD processors. For other
+  platforms, build the editor and the export templates from source. Godot's own
+  export templates do not contain `InstanceMap3D`.
+- The downloads do not support C#.
+- The project manager's update check looks for new versions of Godot, not Forgedot.
+
 ## 4.8.1-f1
 
 The first Forgedot release. It is based on Godot's `4.8` branch as of

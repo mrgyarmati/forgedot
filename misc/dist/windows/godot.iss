@@ -1,5 +1,5 @@
 #define MyAppName "Forgedot"
-#define MyAppVersion "4.8.1-f1"
+#define MyAppVersion "4.8.1-f2"
 #define MyAppPublisher "Forgedot contributors"
 #define MyAppURL "https://github.com/mrgyarmati/forgedot"
 #define MyAppExeName "forgedot.exe"
