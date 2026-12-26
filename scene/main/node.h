@@ -390,6 +390,7 @@ protected:
 	static String _get_name_num_separator();
 
 	friend class SceneState;
+	friend class WorldStreamer3D; // Adds the nodes of a scene one by one, without losing their owner.
 
 	void _add_child_nocheck(Node *p_child, const StringName &p_name, InternalMode p_internal_mode = INTERNAL_MODE_DISABLED);
 	void _set_owner_nocheck(Node *p_owner);
