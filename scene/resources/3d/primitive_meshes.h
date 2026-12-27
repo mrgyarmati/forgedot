@@ -30,6 +30,8 @@
 
 #pragma once
 
+#include "core/os/mutex.h"
+#include "core/templates/safe_refcount.h"
 #include "scene/resources/curve.h"
 #include "scene/resources/font.h"
 #include "scene/resources/mesh.h"
@@ -60,8 +62,16 @@ private:
 	float uv2_padding = 2.0;
 
 	// make sure we do an update after we've finished constructing our object
-	mutable bool pending_request = true;
-	void _update() const;
+	mutable SafeFlag pending_request = SafeFlag(true);
+	// The first update happens on first use, which can be on several threads at once when scenes that share the mesh are instantiated.
+	mutable Mutex update_mutex;
+	bool _update_surface() const;
+	void _update(bool p_only_if_pending) const;
+	_FORCE_INLINE_ void _update_if_pending() const {
+		if (unlikely(pending_request.is_set())) {
+			_update(true);
+		}
+	}
 
 protected:
 	// assume primitive triangles as the type, correct for all but one and it will change this :)

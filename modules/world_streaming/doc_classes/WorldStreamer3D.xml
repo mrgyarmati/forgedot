@@ -1,0 +1,203 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="WorldStreamer3D" inherits="Node3D" api_type="core" keywords="open world, streaming, chunk, partition, terrain" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+	<brief_description>
+		Loads and unloads the parts of a large world around one or more nodes.
+	</brief_description>
+	<description>
+		WorldStreamer3D divides a world into square cells on the XZ plane and only keeps those near its targets, such as the players. Each cell is a scene file of its own. Files are loaded and their nodes are created on another thread. The nodes are then added to the tree over several frames, within [member time_limit], and removed in the same way.
+		[codeblock]
+		@onready var world: WorldStreamer3D = $WorldStreamer3D
+
+		func _ready():
+			world.cell_prepared.connect(_on_cell_prepared)
+			world.cell_saving.connect(_on_cell_saving)
+			world.add_target($Player)
+			# Keep the player from falling through the ground that isn't there yet.
+			$Player.process_mode = PROCESS_MODE_DISABLED
+			while not world.is_area_loaded($Player.global_position, 100.0):
+				await get_tree().process_frame
+			$Player.process_mode = PROCESS_MODE_INHERIT
+
+		func _on_cell_prepared(cell: Vector2i, root: Node3D):
+			# The nodes aren't in the tree yet, so players never see a chest closing.
+			var opened = world.get_cell_state(cell)
+			if opened != null:
+				for path in opened:
+					root.get_node(path).opened = true
+
+		func _on_cell_saving(cell: Vector2i, root: Node3D):
+			var opened = []
+			for chest in root.find_children("Chest*"):
+				if chest.opened:
+					opened.append(root.get_path_to(chest))
+			world.set_cell_state(cell, opened)
+		[/codeblock]
+		[b]Files:[/b] The scene of the cell at [code]Vector2i(3, -2)[/code] is [code]cell_3_-2.tscn[/code] or [code]cell_3_-2.scn[/code] in [member cells_directory]. Its root must be a [Node3D], and is placed at the center of the cell. Cell [code]Vector2i(0, 0)[/code] has a corner at the origin of this node and extends to positive X and Z. A cell without a file gets an empty [Node3D], which scripts can fill when [signal cell_prepared] or [signal cell_loaded] is emitted.
+		[b]In the editor:[/b] The cells around the camera are shown as a preview. To put nodes into cells, add them as children of this node and press [b]Move Children into Cells[/b] in the toolbar of the 3D view. To change a cell, press [b]Open Cell[/b].
+		[b]How nodes are added:[/b] A plain [Node3D] or [Node] without a script, such as one that only groups others, is added before its children, which then follow one by one. Its children can therefore be ready before their siblings exist. Use [signal cell_loaded] for anything that needs the whole cell. All other nodes, and instances of other scenes, are added together with everything below them, as usual. A very large one can still take longer than [member time_limit], so build cells from many small nodes.
+		[b]Threads:[/b] The nodes and scripts of a cell are created on another thread, outside of the tree. Their [method Object._init] and property setters must not use nodes that are in the tree. [method Node._enter_tree] and [method Node._ready] are called on the main thread.
+		[b]Multiplayer:[/b] This node doesn't send anything over the network. On the server, add every player as a target. On a client, add only the local player. The paths of nodes in cells are the same on every peer, but a peer can only receive calls and synchronization for the cells it has loaded.
+		[b]Note:[/b] Nodes that leave their cell, such as creatures, are still removed together with it. Use [method Node.reparent] to move them somewhere else if they should stay.
+		[b]Note:[/b] Resources that are built into a cell are loaded once per cell. Save meshes, materials and shapes that many cells use as files, so that the cells share them.
+		[b]Note:[/b] Distances are horizontal, and the node's own scale isn't taken into account. Leave its scale at [code]1[/code].
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="add_target">
+			<return type="void" />
+			<param index="0" name="target" type="Node3D" />
+			<description>
+				Keeps the cells around [param target] loaded from now on, wherever it moves. Without targets, nothing is loaded. Targets that are outside of the tree are ignored until they return, and freed ones are dropped automatically.
+			</description>
+		</method>
+		<method name="get_cell_at" qualifiers="const">
+			<return type="Vector2i" />
+			<param index="0" name="position" type="Vector3" />
+			<description>
+				Returns the cell that contains the global [param position].
+			</description>
+		</method>
+		<method name="get_cell_name" qualifiers="static">
+			<return type="String" />
+			<param index="0" name="cell" type="Vector2i" />
+			<description>
+				Returns the name of a cell's root node, which is also the name of its file without the extension. Use this in tools that create cells.
+			</description>
+		</method>
+		<method name="get_cell_path" qualifiers="const">
+			<return type="String" />
+			<param index="0" name="cell" type="Vector2i" />
+			<description>
+				Returns the path of a cell's scene file, or an empty string if it has none.
+			</description>
+		</method>
+		<method name="get_cell_position" qualifiers="const">
+			<return type="Vector3" />
+			<param index="0" name="cell" type="Vector2i" />
+			<description>
+				Returns the global position of a cell's center, where its root node is placed.
+			</description>
+		</method>
+		<method name="get_cell_root" qualifiers="const">
+			<return type="Node3D" />
+			<param index="0" name="cell" type="Vector2i" />
+			<description>
+				Returns the root node of a cell, or [code]null[/code] if there is none yet. The cell may not be complete, see [method is_cell_loaded].
+			</description>
+		</method>
+		<method name="get_cell_state" qualifiers="const">
+			<return type="Variant" />
+			<param index="0" name="cell" type="Vector2i" />
+			<description>
+				Returns what was stored with [method set_cell_state] or [method set_state], or [code]null[/code].
+			</description>
+		</method>
+		<method name="get_loaded_cells" qualifiers="const">
+			<return type="Vector2i[]" />
+			<description>
+				Returns the cells that are completely loaded, in no particular order.
+			</description>
+		</method>
+		<method name="get_state">
+			<return type="Dictionary" />
+			<description>
+				Emits [signal cell_saving] for every loaded cell, and then returns a copy of the states of all cells, including those that aren't loaded. The keys are the coordinates of the cells. Use this to save the game, or to send the world to a player who joins.
+			</description>
+		</method>
+		<method name="is_area_loaded" qualifiers="const">
+			<return type="bool" />
+			<param index="0" name="position" type="Vector3" />
+			<param index="1" name="radius" type="float" />
+			<description>
+				Returns [code]true[/code] if all cells within [param radius] of the global [param position] are completely loaded. Use this to end a loading screen. The area must be within [member load_distance] of a target, or it is never loaded.
+			</description>
+		</method>
+		<method name="is_cell_loaded" qualifiers="const">
+			<return type="bool" />
+			<param index="0" name="cell" type="Vector2i" />
+			<description>
+				Returns [code]true[/code] if all nodes of a cell are in the tree.
+			</description>
+		</method>
+		<method name="reload_cell">
+			<return type="void" />
+			<param index="0" name="cell" type="Vector2i" />
+			<description>
+				Unloads a cell without saving its state, and loads it again if it is still needed. Also looks for new and deleted files in [member cells_directory].
+			</description>
+		</method>
+		<method name="remove_target">
+			<return type="void" />
+			<param index="0" name="target" type="Node3D" />
+			<description>
+				Stops loading cells around [param target].
+			</description>
+		</method>
+		<method name="set_cell_state">
+			<return type="void" />
+			<param index="0" name="cell" type="Vector2i" />
+			<param index="1" name="state" type="Variant" />
+			<description>
+				Remembers any value for a cell, such as what has changed in it. This works for cells that aren't loaded, too. [code]null[/code] forgets it. The state isn't applied by itself, see [signal cell_prepared].
+			</description>
+		</method>
+		<method name="set_state">
+			<return type="int" enum="Error" />
+			<param index="0" name="state" type="Dictionary" />
+			<description>
+				Replaces the states of all cells with those from [method get_state]. Cells that are loaded are loaded again, without emitting [signal cell_saving]. Returns [constant ERR_INVALID_DATA] and changes nothing if a key isn't a [Vector2i].
+			</description>
+		</method>
+	</methods>
+	<members>
+		<member name="cell_size" type="float" setter="set_cell_size" getter="get_cell_size" default="256.0">
+			The length of a cell's sides, in meters. Choose it before creating cells, because existing files aren't divided again. Changing it in a running game removes all cells at once, without emitting any signals.
+		</member>
+		<member name="cells_directory" type="String" setter="set_cells_directory" getter="get_cells_directory" default="&quot;&quot;">
+			The folder with the scene files of the cells. If it is empty, all cells start empty. Changing it in a running game removes all cells at once, without emitting any signals.
+		</member>
+		<member name="editor_preview" type="bool" setter="set_editor_preview" getter="is_editor_preview" default="true">
+			If [code]true[/code], the cells around the camera are shown in the 3D editor. They can't be edited there and aren't saved with the scene.
+		</member>
+		<member name="load_distance" type="float" setter="set_load_distance" getter="get_load_distance" default="512.0">
+			Cells are loaded when a target is closer to them than this, in meters. The distance is measured to the nearest side of the cell. It must leave enough time to load a cell before a target gets there. At most 32 cells are loaded in each direction.
+		</member>
+		<member name="time_limit" type="float" setter="set_time_limit" getter="get_time_limit" default="2.0">
+			The time per frame for adding and removing nodes, in milliseconds. Work that has started is always finished, so a frame can take a little longer. Raise this while a loading screen is shown. The time that your code takes when a signal is emitted counts, too.
+		</member>
+		<member name="unload_margin" type="float" setter="set_unload_margin" getter="get_unload_margin" default="64.0">
+			Loaded cells are kept until all targets are this much further away than [member load_distance], in meters. This keeps cells from being loaded over and over when a target moves back and forth.
+		</member>
+	</members>
+	<signals>
+		<signal name="cell_loaded">
+			<param index="0" name="cell" type="Vector2i" />
+			<param index="1" name="root" type="Object" />
+			<description>
+				Emitted when all nodes of a cell are in the tree. This is a good time to add generated content, such as batches of an [InstanceMap3D].
+			</description>
+		</signal>
+		<signal name="cell_prepared">
+			<param index="0" name="cell" type="Vector2i" />
+			<param index="1" name="root" type="Object" />
+			<description>
+				Emitted when all nodes of a cell exist, just before the first one is added to the tree. Use this to apply the state from [method get_cell_state], for example by freeing nodes that players have removed.
+			</description>
+		</signal>
+		<signal name="cell_saving">
+			<param index="0" name="cell" type="Vector2i" />
+			<param index="1" name="root" type="Object" />
+			<description>
+				Emitted when the state of a loaded cell is needed, which is before it is unloaded and when [method get_state] is called. Pass everything that should be remembered to [method set_cell_state].
+			</description>
+		</signal>
+		<signal name="cell_unloading">
+			<param index="0" name="cell" type="Vector2i" />
+			<param index="1" name="root" type="Object" />
+			<description>
+				Emitted before the nodes of a loaded cell are removed. Use this to remove content that isn't below [param root], such as batches of an [InstanceMap3D]. If the state should be saved, [signal cell_saving] is emitted first.
+			</description>
+		</signal>
+	</signals>
+</class>

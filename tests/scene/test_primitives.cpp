@@ -34,6 +34,9 @@ TEST_FORCE_LINK(test_primitives)
 
 #ifndef _3D_DISABLED
 
+#include "core/os/os.h"
+#include "core/os/thread.h"
+#include "core/templates/safe_refcount.h"
 #include "scene/resources/3d/primitive_meshes.h"
 
 namespace TestPrimitives {
@@ -860,6 +863,41 @@ TEST_CASE("[SceneTree][Primitive][Text] Text Primitive") {
 
 		CHECK(text->get_font() == font);
 		CHECK(text2->get_font() == font);
+	}
+}
+
+// Counts how often the surface is built.
+class SlowPrimitiveMesh : public PrimitiveMesh {
+public:
+	mutable SafeNumeric<int> builds;
+
+protected:
+	virtual void _create_mesh_array(Array &p_arr) const override {
+		builds.increment();
+		OS::get_singleton()->delay_usec(20000); // Long enough for the other threads to get here.
+		BoxMesh::create_mesh_array(p_arr, Vector3(1, 1, 1));
+	}
+};
+
+TEST_CASE("[SceneTree][Primitive] First use on several threads builds the surface once") {
+	constexpr int THREAD_COUNT = 4;
+	Ref<SlowPrimitiveMesh> mesh;
+	mesh.instantiate();
+
+	Thread threads[THREAD_COUNT];
+	for (Thread &thread : threads) {
+		thread.start([](void *p_mesh) { static_cast<SlowPrimitiveMesh *>(p_mesh)->get_rid(); }, mesh.ptr());
+	}
+	for (Thread &thread : threads) {
+		thread.wait_to_finish();
+	}
+
+	CHECK(mesh->builds.get() == 1);
+	CHECK(mesh->get_aabb().is_equal_approx(AABB(Vector3(-0.5, -0.5, -0.5), Vector3(1, 1, 1))));
+
+	SUBCASE("Later changes still build it again") {
+		mesh->set_flip_faces(true);
+		CHECK(mesh->builds.get() == 2);
 	}
 }
 

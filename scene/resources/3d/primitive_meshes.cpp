@@ -48,10 +48,10 @@
 /**
   PrimitiveMesh
 */
-void PrimitiveMesh::_update() const {
+bool PrimitiveMesh::_update_surface() const {
 	Array arr;
 	if (GDVIRTUAL_CALL(_create_mesh_array, arr)) {
-		ERR_FAIL_COND_MSG(arr.size() != RSE::ARRAY_MAX, "_create_mesh_array must return an array of Mesh.ARRAY_MAX elements.");
+		ERR_FAIL_COND_V_MSG(arr.size() != RSE::ARRAY_MAX, false, "_create_mesh_array must return an array of Mesh.ARRAY_MAX elements.");
 	} else {
 		arr.resize(RSE::ARRAY_MAX);
 		_create_mesh_array(arr);
@@ -59,12 +59,12 @@ void PrimitiveMesh::_update() const {
 
 	Vector<Vector3> points = arr[RSE::ARRAY_VERTEX];
 
-	ERR_FAIL_COND_MSG(points.is_empty(), "_create_mesh_array must return at least a vertex array.");
+	ERR_FAIL_COND_V_MSG(points.is_empty(), false, "_create_mesh_array must return at least a vertex array.");
 
 	aabb = AABB();
 
 	int pc = points.size();
-	ERR_FAIL_COND(pc == 0);
+	ERR_FAIL_COND_V(pc == 0, false);
 	{
 		const Vector3 *r = points.ptr();
 		for (int i = 0; i < pc; i++) {
@@ -129,50 +129,56 @@ void PrimitiveMesh::_update() const {
 	RenderingServer::get_singleton()->mesh_add_surface_from_arrays(mesh, (RSE::PrimitiveType)primitive_type, arr);
 	RenderingServer::get_singleton()->mesh_surface_set_material(mesh, 0, material.is_null() ? RID() : material->get_rid());
 
-	pending_request = false;
-
 	clear_cache();
 
+	pending_request.clear();
+	return true;
+}
+
+void PrimitiveMesh::_update(bool p_only_if_pending) const {
+	{
+		MutexLock lock(update_mutex);
+		if (p_only_if_pending && !pending_request.is_set()) {
+			return; // Another thread was faster.
+		}
+		if (!_update_surface()) {
+			return;
+		}
+	}
+
+	// Not under the lock, since the connected methods can wait for other threads.
 	const_cast<PrimitiveMesh *>(this)->emit_changed();
 }
 
 void PrimitiveMesh::request_update() {
-	if (pending_request) {
+	if (pending_request.is_set()) {
 		return;
 	}
-	_update();
+	_update(false);
 }
 
 int PrimitiveMesh::get_surface_count() const {
-	if (pending_request) {
-		_update();
-	}
+	_update_if_pending();
 	return 1;
 }
 
 int PrimitiveMesh::surface_get_array_len(int p_idx) const {
 	ERR_FAIL_INDEX_V(p_idx, 1, -1);
-	if (pending_request) {
-		_update();
-	}
+	_update_if_pending();
 
 	return array_len;
 }
 
 int PrimitiveMesh::surface_get_array_index_len(int p_idx) const {
 	ERR_FAIL_INDEX_V(p_idx, 1, -1);
-	if (pending_request) {
-		_update();
-	}
+	_update_if_pending();
 
 	return index_array_len;
 }
 
 Array PrimitiveMesh::surface_get_arrays(int p_surface) const {
 	ERR_FAIL_INDEX_V(p_surface, 1, Array());
-	if (pending_request) {
-		_update();
-	}
+	_update_if_pending();
 
 	return RenderingServer::get_singleton()->mesh_surface_get_arrays(mesh, 0);
 }
@@ -224,17 +230,13 @@ void PrimitiveMesh::set_blend_shape_name(int p_index, const StringName &p_name) 
 }
 
 AABB PrimitiveMesh::get_aabb() const {
-	if (pending_request) {
-		_update();
-	}
+	_update_if_pending();
 
 	return aabb;
 }
 
 RID PrimitiveMesh::get_rid() const {
-	if (pending_request) {
-		_update();
-	}
+	_update_if_pending();
 	return mesh;
 }
 
@@ -272,7 +274,7 @@ void PrimitiveMesh::set_material(const Ref<Material> &p_material) {
 		return;
 	}
 	material = p_material;
-	if (!pending_request) {
+	if (!pending_request.is_set()) {
 		// just apply it, else it'll happen when _update is called.
 		RenderingServer::get_singleton()->mesh_surface_set_material(mesh, 0, material.is_null() ? RID() : material->get_rid());
 		notify_property_list_changed();

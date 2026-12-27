@@ -532,3 +532,9 @@
 /modules/instance_map/doc_classes/            @petergyarmati @godotengine/documentation
 /modules/instance_map/editor/                 @petergyarmati @godotengine/editor
 /modules/instance_map/tests/                  @petergyarmati @godotengine/tests
+/modules/world_streaming/                     @petergyarmati
+/modules/world_streaming/**/*.py              @petergyarmati @godotengine/buildsystem
+/modules/world_streaming/**/SCsub             @petergyarmati @godotengine/buildsystem
+/modules/world_streaming/doc_classes/         @petergyarmati @godotengine/documentation
+/modules/world_streaming/editor/              @petergyarmati @godotengine/editor
+/modules/world_streaming/tests/               @petergyarmati @godotengine/tests
