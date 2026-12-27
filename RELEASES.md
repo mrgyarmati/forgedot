@@ -8,7 +8,10 @@ the downloads. For the changes that come from Godot itself, see
 [How versions work](#how-versions-work) and [how to make a release](#making-a-release)
 are explained at the end.
 
-## Next release
+## 4.8.1-f3
+
+Large worlds that load around the players, and a tree brush that works on Terrain3D's
+ground. It is based on the same Godot version as 4.8.1-f2.
 
 ### New
 
@@ -19,6 +22,10 @@ are explained at the end.
 - **Tools for cells** in the 3D editor: a preview of the cells around the camera,
   moving nodes from a scene into the cells at their positions, with undo, and opening
   the cell at the camera.
+- **The `InstanceMap3D` brush paints on terrain add-ons** that can tell where their
+  ground is. This works with Terrain3D and its default settings. Before, instances
+  ended up at height 0, often hidden below the ground. Other terrains can take part by
+  adding one method, which the `InstanceMap3D` class reference describes.
 
 In test rides through an 8×8 km world on a fast PC (Ryzen 9 5950X, Radeon RX 9070 XT),
 with drawing, no frame took longer than 16.7 ms, the limit for 60 FPS. With 3,000 nodes
@@ -36,12 +43,26 @@ was sometimes faster.
   documentation, for example after `--import` with a new version. This fix comes from
   Godot's development version.
 
+### Updating from 4.8.1-f2
+
+Install the export templates of this release again, even if you have those of
+4.8.1-f2. Both use the same folder, so the editor does not notice that the old ones
+are outdated.
+
 ### Known limits
 
-- `WorldStreamer3D` has not been measured on low-end computers yet.
+- `WorldStreamer3D` and `InstanceMap3D` have not been measured on low-end computers yet.
 - A single node that is expensive to add, such as one with a large collision mesh, can
   exceed the time limit.
 - Distant cells have no simplified version. Beyond the load distance, nothing is shown.
+- The brush places instances upright and has no slope limit. Single instances can't
+  be selected or moved in the editor yet. Painted instances don't follow the ground
+  when it is changed later.
+- The downloads are for 64-bit Windows on Intel and AMD processors. For other
+  platforms, build the editor and the export templates from source. Godot's own
+  export templates do not contain `InstanceMap3D` and `WorldStreamer3D`.
+- The downloads do not support C#.
+- The project manager's update check looks for new versions of Godot, not Forgedot.
 
 ## 4.8.1-f2
 
