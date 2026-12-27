@@ -19,7 +19,11 @@ The module has no game rules in it: health, tools, drops and regrowth belong in 
 - There is one batch per type and 256 m square, so areas can later be stored in separate files without changing any ID.
 - `instances_changed` lists the IDs that changed, and the map updates only those.
 
-The brush in `editor/` finds the ground with a physics ray and, for meshes without collision, their triangles. If there is neither, it paints at the height of the node. A stroke is one undo step.
+A stroke of the brush in `editor/` is one undo step. The brush takes the nearest ground of these, and if there is none, it paints at the height of the node:
+
+- collision shapes, found with a physics ray
+- the triangles of visible meshes
+- nodes with a method `get_intersection(from: Vector3, direction: Vector3) -> Vector3`, which returns the global position where a ray meets the ground, or one that isn't on the ray, such as `Vector3.INF`. This is for terrains that are shaped by a shader, which have no triangles to test. [Terrain3D](https://github.com/TokisanGames/Terrain3D) has this method already. A script needs `@tool` to be called in the editor.
 
 ## Drawing
 
@@ -37,6 +41,8 @@ Each instance near a collision target gets its own static body, so a body's `RID
 
 ## Limits
 
+- Instances don't follow the ground when it is changed later. Shape the terrain first.
+- A dab of the brush ends after 50 ms, so it can place fewer instances where `get_intersection()` is slow.
 - The brush places instances upright and has no slope limit. Single instances can't be selected or moved yet.
 - Two people can't edit copies of the same `InstanceMapData` and merge them, because both copies hand out the same new IDs.
 - The editor follows the camera of the 3D view that was used last, so other views show the same level of detail.

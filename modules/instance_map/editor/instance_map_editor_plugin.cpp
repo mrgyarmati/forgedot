@@ -30,10 +30,13 @@
 
 #include "instance_map_editor_plugin.h"
 
+#include "instance_map_ground.h"
+
 #include "core/input/input.h"
 #include "core/math/triangle_mesh.h"
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
+#include "core/os/os.h"
 #include "editor/editor_node.h"
 #include "editor/editor_string_names.h"
 #include "editor/editor_undo_redo_manager.h"
@@ -140,8 +143,22 @@ void InstanceMapEditorPlugin::_update_toolbar() {
 
 // Finding the ground.
 
-// Finds what the segment hits first: a collision shape or a visible mesh. Meshes make it possible to
-// paint on ground that has no collision yet. Instances of the map are neither, so they don't stack.
+void InstanceMapEditorPlugin::_update_ground_nodes() {
+	// Looking through a large scene for every movement of the mouse would be slow.
+	const uint64_t now = OS::get_singleton()->get_ticks_msec();
+	if (now < ground_nodes_expire) {
+		return;
+	}
+	ground_nodes_expire = now + 1000;
+	ground_nodes.clear();
+	if (Node *scene = EditorNode::get_singleton()->get_edited_scene()) {
+		InstanceMapGround::find_nodes(scene, ground_nodes);
+	}
+}
+
+// Finds what the segment hits first: a collision shape, a visible mesh or the ground of a terrain node. The last
+// two make it possible to paint on ground that has no collision. Instances of the map are none of these, so they
+// don't stack.
 bool InstanceMapEditorPlugin::_raycast(const Vector3 &p_from, const Vector3 &p_to, Vector3 &r_position) const {
 	const Ref<World3D> world = _get_map()->get_world_3d();
 	real_t nearest = Math::INF;
@@ -180,10 +197,27 @@ bool InstanceMapEditorPlugin::_raycast(const Vector3 &p_from, const Vector3 &p_t
 			r_position = position;
 		}
 	}
+
+	for (const ObjectID &id : ground_nodes) {
+		Node3D *node = ObjectDB::get_instance<Node3D>(id);
+		if (!node || !node->is_inside_tree() || !node->is_visible_in_tree() || node->get_world_3d() != world) {
+			continue;
+		}
+		Vector3 position;
+		if (!InstanceMapGround::intersect_segment(node, p_from, p_to, position)) {
+			continue;
+		}
+		const real_t distance = p_from.distance_squared_to(position);
+		if (distance < nearest) {
+			nearest = distance;
+			r_position = position;
+		}
+	}
 	return nearest < Math::INF;
 }
 
-bool InstanceMapEditorPlugin::_find_ground(Camera3D *p_camera, const Point2 &p_point, Vector3 &r_position, bool &r_on_plane) const {
+bool InstanceMapEditorPlugin::_find_ground(Camera3D *p_camera, const Point2 &p_point, Vector3 &r_position, bool &r_on_plane) {
+	_update_ground_nodes();
 	const Vector3 from = p_camera->project_ray_origin(p_point);
 	const Vector3 direction = p_camera->project_ray_normal(p_point);
 	r_on_plane = false;
@@ -261,7 +295,11 @@ void InstanceMapEditorPlugin::_paint(InstanceMap3D *p_map, const Vector3 &p_cent
 	const int attempts = CLAMP(Math::ceil(Math::PI * ratio * ratio), 1, MAX_ATTEMPTS);
 	LocalVector<Vector3> positions;
 	TypedArray<Transform3D> transforms;
+	const uint64_t start = OS::get_singleton()->get_ticks_msec();
 	for (int i = 0; i < attempts; i++) {
+		if (OS::get_singleton()->get_ticks_msec() - start > MAX_DAB_TIME) {
+			break; // Some terrains take long to find out that there is no ground, such as beyond their edge.
+		}
 		// The square root spreads the points evenly over the disk.
 		const real_t offset = brush_radius * Math::sqrt(rng.randf());
 		const real_t angle = rng.randf() * Math::TAU;
@@ -422,6 +460,7 @@ void InstanceMapEditorPlugin::edit(Object *p_object) {
 	_hide_ring();
 	const InstanceMap3D *map = Object::cast_to<InstanceMap3D>(p_object);
 	map_id = map ? map->get_instance_id() : ObjectID();
+	ground_nodes_expire = 0;
 	_update_type_list();
 }
 
