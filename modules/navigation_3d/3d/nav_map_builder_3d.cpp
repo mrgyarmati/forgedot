@@ -35,6 +35,7 @@
 #include "nav_region_iteration_3d.h"
 
 #include "core/config/project_settings.h"
+#include "core/math/dynamic_bvh.h"
 
 using namespace Nav3D;
 
@@ -187,6 +188,26 @@ void NavMapBuilder3D::_build_step_merge_edge_connection_pairs(NavMapIterationBui
 	}
 }
 
+// `DynamicBVH::aabb_query()` is inlined and reserves stack memory that is only released when the calling function returns.
+// This must therefore stay a function of its own, or the stack overflows when it is called for every edge in a loop.
+static _NO_INLINE_ void _find_nearby_edges(DynamicBVH &p_edges_bvh, const AABB &p_aabb, LocalVector<uint32_t> &r_edge_indices) {
+	struct QueryResult {
+		LocalVector<uint32_t> &edge_indices;
+
+		bool operator()(void *p_data) {
+			edge_indices.push_back((uint32_t)(uintptr_t)p_data);
+			return false; // Keep searching.
+		}
+	};
+
+	r_edge_indices.clear();
+	QueryResult query_result{ r_edge_indices };
+	p_edges_bvh.aabb_query(p_aabb, query_result);
+
+	// Keep the order of the connections independent of the tree.
+	r_edge_indices.sort();
+}
+
 void NavMapBuilder3D::_build_step_edge_connection_margin_connections(NavMapIterationBuild3D &r_build) {
 	PerformanceData &performance_data = r_build.performance_data;
 	NavMapIteration3D *map_iteration = r_build.map_iteration;
@@ -209,12 +230,34 @@ void NavMapBuilder3D::_build_step_edge_connection_margin_connections(NavMapItera
 
 	const real_t edge_connection_margin_squared = edge_connection_margin * edge_connection_margin;
 
+	// Large maps have many free edges, for example around every hole in a navigation mesh, but only a few are close
+	// to another region. So look up the nearby edges in a tree instead of comparing every edge with all others.
+	LocalVector<AABB> free_edge_bounds;
+	free_edge_bounds.resize(free_edges.size());
+	DynamicBVH free_edges_bvh;
+	for (uint32_t i = 0; i < free_edges.size(); i++) {
+		AABB &bounds = free_edge_bounds[i];
+		bounds.position = free_edges[i].pathway_start;
+		bounds.expand_to(free_edges[i].pathway_end);
+		free_edges_bvh.insert(bounds, (void *)(uintptr_t)i);
+	}
+
+	LocalVector<uint32_t> nearby_edges;
+
 	for (uint32_t i = 0; i < free_edges.size(); i++) {
 		const Connection &free_edge = free_edges[i];
 		const Vector3 &edge_p1 = free_edge.pathway_start;
 		const Vector3 &edge_p2 = free_edge.pathway_end;
 
-		for (uint32_t j = 0; j < free_edges.size(); j++) {
+		if (edge_p1 == edge_p2) {
+			// Nothing can pass through an edge without a length, and nothing can be projected on it.
+			continue;
+		}
+
+		// Search a little further than the margin, because the exact check below is subject to rounding errors.
+		_find_nearby_edges(free_edges_bvh, free_edge_bounds[i].grow(edge_connection_margin * 1.01 + 0.01), nearby_edges);
+
+		for (uint32_t j : nearby_edges) {
 			const Connection &other_edge = free_edges[j];
 			if (i == j || free_edge.polygon->owner == other_edge.polygon->owner) {
 				continue;
@@ -397,35 +440,28 @@ void NavMapBuilder3D::_build_update_map_iteration(NavMapIterationBuild3D &r_buil
 
 	map_iteration->navmesh_polygon_count = r_build.polygon_count;
 
-	uint32_t navmesh_polygon_count = r_build.polygon_count;
-	uint32_t total_polygon_count = navmesh_polygon_count;
+	uint32_t polygon_index = 0;
+	for (const Ref<NavRegionIteration3D> &region : map_iteration->region_iterations) {
+		map_iteration->navbases_first_polygon_index[region.ptr()] = polygon_index;
+		polygon_index += region->navmesh_polygons.size();
+	}
+	for (const Polygon &polygon : map_iteration->navlink_polygons) {
+		map_iteration->navbases_first_polygon_index[polygon.owner] = polygon_index;
+		polygon_index++;
+	}
+	DEV_ASSERT(polygon_index == (uint32_t)r_build.polygon_count);
 
 	map_iteration->path_query_slots_mutex.lock();
-	for (NavMeshQueries3D::PathQuerySlot &p_path_query_slot : map_iteration->path_query_slots) {
-		p_path_query_slot.traversable_polys.clear();
-		p_path_query_slot.traversable_polys.reserve(navmesh_polygon_count * 0.25);
-		p_path_query_slot.path_corridor.clear();
+	for (NavMeshQueries3D::PathQuerySlot &path_query_slot : map_iteration->path_query_slots) {
+		// The polygons that the last search used are from the previous build of this iteration.
+		path_query_slot.traversable_polys.clear();
+		path_query_slot.reset_used_polygons();
 
-		p_path_query_slot.path_corridor.resize(total_polygon_count);
-
-		p_path_query_slot.poly_to_id.clear();
-		p_path_query_slot.poly_to_id.reserve(total_polygon_count);
-
-		int polygon_id = 0;
-		for (Ref<NavRegionIteration3D> &region : map_iteration->region_iterations) {
-			for (const Polygon &polygon : region->navmesh_polygons) {
-				p_path_query_slot.poly_to_id[&polygon] = polygon_id;
-				polygon_id++;
-			}
+		// Slots that no search has used yet don't need any memory. The others are prepared here, because
+		// this usually runs on another thread, and the next search may be on the main thread.
+		if (!path_query_slot.path_corridor.is_empty() && path_query_slot.path_corridor.size() < polygon_index) {
+			path_query_slot.path_corridor.resize(polygon_index);
 		}
-
-		for (const Polygon &polygon : map_iteration->navlink_polygons) {
-			p_path_query_slot.poly_to_id[&polygon] = polygon_id;
-			polygon_id++;
-		}
-
-		DEV_ASSERT(p_path_query_slot.path_corridor.size() == p_path_query_slot.poly_to_id.size());
 	}
-
 	map_iteration->path_query_slots_mutex.unlock();
 }

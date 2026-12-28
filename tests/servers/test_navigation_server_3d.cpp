@@ -817,6 +817,168 @@ TEST_SUITE("[Navigation3D]") {
 		navigation_server->physics_process(0.0); // Give server some cycles to commit.
 	}
 
+	// Creates a region with a flat strip of `p_columns` quads that covers the rectangle from (0, 0) to `p_size`.
+	static RID create_strip_region(RID p_map, const Vector3 &p_position, const Vector2 &p_size, int p_columns) {
+		Vector<Vector3> vertices;
+		for (int i = 0; i <= p_columns; i++) {
+			const real_t x = p_size.x * i / p_columns;
+			vertices.push_back(Vector3(x, 0, 0));
+			vertices.push_back(Vector3(x, 0, p_size.y));
+		}
+		Ref<NavigationMesh> navigation_mesh;
+		navigation_mesh.instantiate();
+		navigation_mesh->set_vertices(vertices);
+		for (int i = 0; i < p_columns; i++) {
+			navigation_mesh->add_polygon({ i * 2, i * 2 + 2, i * 2 + 3, i * 2 + 1 });
+		}
+
+		NavigationServer3D *navigation_server = NavigationServer3D::get_singleton();
+		RID region = navigation_server->region_create();
+		navigation_server->region_set_use_async_iterations(region, false);
+		navigation_server->region_set_transform(region, Transform3D(Basis(), p_position));
+		navigation_server->region_set_navigation_mesh(region, navigation_mesh);
+		navigation_server->region_set_map(region, p_map);
+		return region;
+	}
+
+	TEST_CASE("[NavigationServer3D] Server should connect regions by distance") {
+		NavigationServer3D *navigation_server = NavigationServer3D::get_singleton();
+		RID map = navigation_server->map_create();
+		navigation_server->map_set_active(map, true);
+		navigation_server->map_set_use_async_iterations(map, false);
+		navigation_server->map_set_edge_connection_margin(map, 0.25);
+
+		// The long sides of both strips face each other, but none of their corners match.
+		RID region_a = create_strip_region(map, Vector3(0, 0, 0), Vector2(12, 4), 3);
+		RID region_b = create_strip_region(map, Vector3(0, 0, 4.2), Vector2(12, 4), 1);
+		// These are too far away, sideways or above.
+		RID region_far = create_strip_region(map, Vector3(0, 0, 8.6), Vector2(12, 4), 3);
+		RID region_above = create_strip_region(map, Vector3(0, 0.5, 4.2), Vector2(12, 4), 3);
+		navigation_server->physics_process(0.0);
+
+		SUBCASE("Only edges within the margin should be connected") {
+			CHECK_EQ(navigation_server->region_get_connections_count(region_a), 3);
+			CHECK_EQ(navigation_server->region_get_connections_count(region_b), 3);
+			CHECK_EQ(navigation_server->region_get_connections_count(region_far), 0);
+			CHECK_EQ(navigation_server->region_get_connections_count(region_above), 0);
+			for (int i = 0; i < 3; i++) {
+				const Vector3 start = navigation_server->region_get_connection_pathway_start(region_a, i);
+				const Vector3 end = navigation_server->region_get_connection_pathway_end(region_a, i);
+				CHECK(start.z == doctest::Approx(4.1));
+				CHECK(end.z == doctest::Approx(4.1));
+				CHECK(start.distance_to(end) == doctest::Approx(4.0));
+			}
+		}
+
+		SUBCASE("A larger margin should connect more edges") {
+			navigation_server->map_set_edge_connection_margin(map, 0.45);
+			navigation_server->physics_process(0.0);
+			CHECK_EQ(navigation_server->region_get_connections_count(region_b), 6);
+			CHECK_EQ(navigation_server->region_get_connections_count(region_far), 3);
+			CHECK_EQ(navigation_server->region_get_connections_count(region_above), 0);
+		}
+
+		SUBCASE("Many unconnected edges should not get in the way") {
+			// Squares with gaps between them, so that all edges stay free.
+			const int side = 64;
+			Vector<Vector3> vertices;
+			Ref<NavigationMesh> navigation_mesh;
+			navigation_mesh.instantiate();
+			for (int i = 0; i < side * side; i++) {
+				const Vector3 corner = Vector3(i % side, 0, i / side) * 2.0;
+				vertices.append_array({ corner, corner + Vector3(1, 0, 0), corner + Vector3(1, 0, 1), corner + Vector3(0, 0, 1) });
+				navigation_mesh->add_polygon({ i * 4, i * 4 + 1, i * 4 + 2, i * 4 + 3 });
+			}
+			navigation_mesh->set_vertices(vertices);
+			RID region_squares = navigation_server->region_create();
+			navigation_server->region_set_use_async_iterations(region_squares, false);
+			// The first column of squares is next to the short sides of the strips.
+			navigation_server->region_set_transform(region_squares, Transform3D(Basis(), Vector3(12.1, 0, 1.5)));
+			navigation_server->region_set_navigation_mesh(region_squares, navigation_mesh);
+			navigation_server->region_set_map(region_squares, map);
+			navigation_server->physics_process(0.0);
+			// The squares at z = 1.5 and 3.5 face A, those at 3.5, 5.5 and 7.5 face B, and those at 9.5 and 11.5 face the far strip.
+			CHECK_EQ(navigation_server->region_get_connections_count(region_squares), 7);
+			CHECK_EQ(navigation_server->region_get_connections_count(region_a), 5);
+			CHECK_EQ(navigation_server->region_get_connections_count(region_b), 6);
+			CHECK_EQ(navigation_server->region_get_connections_count(region_far), 2);
+			navigation_server->free_rid(region_squares);
+		}
+
+		SUBCASE("Regions should not be connected if edge connections are disabled") {
+			navigation_server->region_set_use_edge_connections(region_b, false);
+			navigation_server->physics_process(0.0);
+			CHECK_EQ(navigation_server->region_get_connections_count(region_a), 0);
+			CHECK_EQ(navigation_server->region_get_connections_count(region_b), 0);
+		}
+
+		navigation_server->free_rid(region_above);
+		navigation_server->free_rid(region_far);
+		navigation_server->free_rid(region_b);
+		navigation_server->free_rid(region_a);
+		navigation_server->free_rid(map);
+		navigation_server->physics_process(0.0);
+	}
+
+	TEST_CASE("[NavigationServer3D] Paths should stay correct while regions are added and removed") {
+		NavigationServer3D *navigation_server = NavigationServer3D::get_singleton();
+		RID map = navigation_server->map_create();
+		navigation_server->map_set_active(map, true);
+		navigation_server->map_set_use_async_iterations(map, false);
+
+		LocalVector<RID> regions;
+		for (int i = 0; i < 4; i++) {
+			// Neighbors have different corners, so that they are connected by distance.
+			regions.push_back(create_strip_region(map, Vector3(0, 0, i * 10.1), Vector2(20, 10), 5 + i));
+		}
+		navigation_server->physics_process(0.0);
+
+		const Vector3 start = Vector3(1, 0, 5);
+		const Vector3 target = Vector3(19, 0, 35);
+		const Vector<Vector3> path = navigation_server->map_get_path(map, start, target, true);
+		REQUIRE_GE(path.size(), 2);
+		CHECK(path[0].is_equal_approx(start));
+		CHECK(path[path.size() - 1].is_equal_approx(target));
+		CHECK_EQ(navigation_server->map_get_closest_point_owner(map, target), regions[3]);
+
+		// A search must not be influenced by an earlier one, whether that one succeeded or not.
+		for (int i = 0; i < 20; i++) {
+			navigation_server->map_get_path(map, target, start, true);
+			navigation_server->map_get_path(map, start, Vector3(500, 0, 500), true);
+			CHECK_EQ(navigation_server->map_get_path(map, start, target, true), path);
+		}
+
+		// Without the third region, paths should end at the side of the second one.
+		navigation_server->free_rid(regions[2]);
+		navigation_server->physics_process(0.0);
+		for (int i = 0; i < 20; i++) {
+			const Vector<Vector3> partial_path = navigation_server->map_get_path(map, start, target, true);
+			REQUIRE_GE(partial_path.size(), 2);
+			CHECK(partial_path[partial_path.size() - 1].is_equal_approx(Vector3(19, 0, 20.1)));
+		}
+		CHECK_EQ(navigation_server->map_get_closest_point_owner(map, Vector3(10, 0, 22)), regions[1]);
+		CHECK_EQ(navigation_server->map_get_closest_point_owner(map, Vector3(10, 0, 29)), regions[3]);
+
+		// Bring it back, and make the map larger than it ever was.
+		regions[2] = create_strip_region(map, Vector3(0, 0, 20.2), Vector2(20, 10), 7);
+		regions.push_back(create_strip_region(map, Vector3(200, 0, 0), Vector2(500, 10), 500));
+		navigation_server->physics_process(0.0);
+		for (int i = 0; i < 20; i++) {
+			const Vector<Vector3> new_path = navigation_server->map_get_path(map, start, target, true);
+			REQUIRE_GE(new_path.size(), 2);
+			CHECK(new_path[new_path.size() - 1].is_equal_approx(target));
+			const Vector<Vector3> far_path = navigation_server->map_get_path(map, Vector3(201, 0, 5), Vector3(699, 0, 5), true);
+			REQUIRE_GE(far_path.size(), 2);
+			CHECK(far_path[far_path.size() - 1].is_equal_approx(Vector3(699, 0, 5)));
+		}
+
+		for (const RID &region : regions) {
+			navigation_server->free_rid(region);
+		}
+		navigation_server->free_rid(map);
+		navigation_server->physics_process(0.0);
+	}
+
 	// FIXME: The race condition mentioned below is actually a problem and fails on CI (GH-90613).
 	/*
 	TEST_CASE("[NavigationServer3D] Server should be able to bake asynchronously") {

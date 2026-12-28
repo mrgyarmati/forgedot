@@ -87,11 +87,18 @@ struct NavMapIteration3D {
 
 	LocalVector<Nav3D::Polygon> navlink_polygons;
 
+	// Every polygon of the map has an index, which is the first index of its region or link plus its own id.
+	HashMap<const NavBaseIteration3D *, uint32_t> navbases_first_polygon_index;
+
 	HashMap<NavRegion3D *, Ref<NavRegionIteration3D>> region_ptr_to_region_iteration;
 
 	LocalVector<NavMeshQueries3D::PathQuerySlot> path_query_slots;
 	Mutex path_query_slots_mutex;
 	Semaphore path_query_slots_semaphore;
+
+	_FORCE_INLINE_ uint32_t get_polygon_index(const Nav3D::Polygon *p_polygon) const {
+		return navbases_first_polygon_index[p_polygon->owner] + p_polygon->id;
+	}
 
 	void clear() {
 		map_up = Vector3();
@@ -102,6 +109,7 @@ struct NavMapIteration3D {
 		external_region_connections.clear();
 		navbases_polygons_external_connections.clear();
 		navlink_polygons.clear();
+		navbases_first_polygon_index.clear();
 		region_ptr_to_region_iteration.clear();
 	}
 };
