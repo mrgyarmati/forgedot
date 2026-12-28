@@ -35,6 +35,28 @@ A node enters the tree together with everything below it, and that can't be inte
 - The main thread never waits for a worker, except when the streamer is deleted or its cells are laid out differently. While it waits, it keeps the rendering server going, because the worker may depend on it.
 - In the editor, only the file is loaded on a worker, because tool scripts don't expect to be created on another thread.
 
+## Far view
+
+`WorldFarView` draws simplified tiles where cells aren't loaded, and `WorldFarViewBaker` creates them. They only share the names of the files, `far_<level>_<x>_<y>.res`.
+
+Tiles form a quadtree. Level 0 has the size of a cell, and each level above has twice the size and the same limit of triangles, up to level 4 with 16×16 cells. A tile is replaced by the four below it when the camera is closer than twice its size, so all tiles look about equally detailed on the screen, and twice the distance adds only one more ring of tiles.
+
+**Drawing.** The streamer updates the far view after its own steps, so a cell and its tile change places within one frame. The tiles above a loaded cell are always split, so that nothing coarse covers it. Elsewhere, a tile stays until all of its replacements are in memory. Large tiles load first, to fill the horizon quickly. All tiles share one material with vertex colors, and none casts shadows. The current camera decides what is shown, so a dedicated server without a camera loads nothing.
+
+**Baking** makes level 0 from the scenes of the cells, and all others from the four tiles below them. For each tile:
+
+1. Every material becomes a color per vertex. Textures are averaged within each triangle, so palettes keep their colors and patterns become their average.
+2. Triangles larger than the cubes of a grid are split, and the vertices within each cube are merged, at their average position and with their average color, weighted by area. Things smaller than a cube vanish, but the ground below them takes on their color. A forest becomes a green, slightly raised layer instead of disappearing.
+3. meshoptimizer removes triangles in flat areas of one color.
+4. If there are still too many triangles, steps 2 and 3 are repeated with larger cubes.
+5. Triangles that merging has turned around are turned back, because their backs would be holes in the ground.
+6. The edges of a tile are moved to straight lines between fixed points, which are at the exact height of the ground. Tiles of one level therefore meet exactly, however they were simplified. The next level adds the missing vertices on both sides before it merges its four sources, so that they have no cracks between them.
+7. A strip hangs down from the edges, to hide gaps between tiles of different levels. It is left out when the next level is made.
+
+Each file contains a hash of its sources: for level 0, the cell's file, all files it uses except for scripts, and the settings. For other levels, the hashes of the tiles below. Only tiles with a different hash are baked again. Raise `WorldFarViewBaker::VERSION` when changing the algorithm.
+
+Scenes are loaded on the main thread, and the simplification runs on all threads.
+
 ## Editor
 
 - The preview uses the same code as the game, with the editor's camera as the only target. Its nodes are internal children without an owner, so they are never saved.
@@ -45,6 +67,8 @@ A node enters the tree together with everything below it, and that can't be inte
 
 - One node, or one instance of a scene, is the smallest step. A single node that is expensive to add can exceed the time limit. The most common case is a large collision mesh, because the physics engine builds it on the main thread: 2,048 triangles took 2 to 3 ms in a test.
 - With the Compatibility renderer, meshes and textures are uploaded on the main thread, outside of the time limit.
-- Cells form a flat grid with one size and one load distance. There are no layers and no simplified versions of distant cells.
+- Cells form a flat grid with one size and one load distance. There are no layers.
+- The far view doesn't know what has changed in the running game. A house that players have built or removed looks right only while its cell is loaded.
+- A cell and its tile change places at once, without a fade.
 - Targets are followed, not predicted. Fast ones need a longer load distance.
 - Connections and node paths from a cell to nodes outside of it are lost when nodes are moved into cells.

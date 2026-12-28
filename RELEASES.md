@@ -8,6 +8,20 @@ the downloads. For the changes that come from Godot itself, see
 [How versions work](#how-versions-work) and [how to make a release](#making-a-release)
 are explained at the end.
 
+## Next release
+
+### New
+
+- **Far view for `WorldStreamer3D`.** Cells beyond the load distance can be shown as
+  simplified versions, so that hills and forests fill the horizon. Press
+  **Bake Far View** in the 3D editor, or call `bake_far_view()` from a tool. Baking
+  again only updates cells that have changed.
+
+In a hilly 8×8 km test world of 1,024 cells with up to 600 trees each, baking took
+about 55 seconds on a 4-core cloud computer and made 45 MB of files. With a view of
+8 km, the far view added about 60 draw calls and at most 280,000 triangles per frame.
+Frame times on a graphics card have not been measured yet.
+
 ## 4.8.1-f3
 
 Large worlds that load around the players, and a tree brush that works on Terrain3D's

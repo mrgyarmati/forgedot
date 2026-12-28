@@ -30,6 +30,8 @@
 
 #include "world_streamer_3d.h"
 
+#include "world_far_view_baker.h"
+
 #include "core/config/engine.h"
 #include "core/io/file_access.h"
 #include "core/io/resource_loader.h"
@@ -39,6 +41,7 @@
 #include "core/os/os.h"
 #include "core/os/thread_safe.h"
 #include "scene/3d/camera_3d.h"
+#include "scene/main/viewport.h"
 #include "scene/resources/packed_scene.h"
 #include "servers/rendering/rendering_server.h"
 
@@ -384,6 +387,7 @@ void WorldStreamer3D::_add_step(Cell *p_cell) {
 	}
 
 	p_cell->stage = STAGE_LOADED;
+	loaded_cells_dirty = true;
 	Node3D *root = ObjectDB::get_instance<Node3D>(p_cell->root_id);
 	if (!in_editor && root) {
 		emit_signal(SNAME("cell_loaded"), coords, root);
@@ -399,6 +403,7 @@ void WorldStreamer3D::_remove_step(Cell *p_cell) {
 		const bool announce = p_cell->stage == STAGE_LOADED && !Engine::get_singleton()->is_editor_hint();
 		const bool save = !p_cell->outdated;
 		p_cell->stage = STAGE_REMOVING;
+		loaded_cells_dirty = true;
 		if (announce && save && root) {
 			emit_signal(SNAME("cell_saving"), coords, root);
 			root = ObjectDB::get_instance<Node>(root_id);
@@ -473,6 +478,7 @@ void WorldStreamer3D::_clear() {
 	}
 	cells.clear();
 	targets_dirty = true;
+	loaded_cells_dirty = true;
 }
 
 // Choosing cells.
@@ -587,6 +593,75 @@ void WorldStreamer3D::_update() {
 	const uint64_t limit = time_limit * 1000.0;
 	while (is_inside_tree() && _step() && OS::get_singleton()->get_ticks_usec() - start < limit) {
 	}
+	if (is_inside_tree()) {
+		_update_far_view();
+	}
+}
+
+// Far view.
+
+// Runs after the steps, so that a cell and its simplified version change places within one frame.
+void WorldStreamer3D::_update_far_view() {
+	const Camera3D *camera = nullptr;
+#ifdef TOOLS_ENABLED
+	if (Engine::get_singleton()->is_editor_hint()) {
+		camera = editor_preview && is_part_of_edited_scene() && get_editor_camera_func ? get_editor_camera_func() : nullptr;
+	} else
+#endif // TOOLS_ENABLED
+	{
+		camera = get_viewport()->get_camera_3d();
+	}
+	if (!camera || !is_visible_in_tree()) {
+		far_view.hide();
+		return;
+	}
+	const Transform3D transform = get_global_transform();
+	const Vector3 position = transform.affine_inverse().xform(camera->get_global_position());
+	if (!position.is_finite()) {
+		return;
+	}
+	WorldFarView::Settings settings;
+	settings.directory = cells_directory;
+	settings.cell_size = cell_size;
+	settings.view_distance = far_view_distance;
+	settings.cells_distance = load_distance + unload_margin + cell_size;
+	LocalVector<Vector2i> loaded;
+	const bool changed = loaded_cells_dirty;
+	if (changed) {
+		loaded_cells_dirty = false;
+		for (const KeyValue<Vector2i, Cell *> &E : cells) {
+			if (E.value->stage == STAGE_LOADED) {
+				loaded.push_back(E.key);
+			}
+		}
+	}
+	far_view.update(settings, changed ? &loaded : nullptr, position, transform, get_world_3d()->get_scenario());
+}
+
+Error WorldStreamer3D::start_far_view_baker(WorldFarViewBaker &r_baker, bool p_force) {
+	ERR_FAIL_COND_V_MSG(cells_directory.is_empty(), ERR_UNCONFIGURED, "Set the cells directory before baking the far view.");
+	paths_dirty = true;
+	return r_baker.start(cells_directory, _get_paths(), cell_size, load_distance, far_view_max_triangles, p_force);
+}
+
+void WorldStreamer3D::reload_far_view() {
+	far_view.reload();
+}
+
+bool WorldStreamer3D::is_far_view_loaded() const {
+	return far_view_distance <= 0.0 || far_view.is_loaded();
+}
+
+Error WorldStreamer3D::bake_far_view(bool p_force) {
+	WorldFarViewBaker baker;
+	const Error error = start_far_view_baker(baker, p_force);
+	if (error != OK) {
+		return error;
+	}
+	while (baker.step()) {
+	}
+	reload_far_view();
+	return baker.get_error();
 }
 
 // State.
@@ -645,6 +720,7 @@ void WorldStreamer3D::set_cells_directory(const String &p_directory) {
 	}
 	cells_directory = p_directory;
 	paths_dirty = true;
+	far_view.reload();
 	_clear();
 }
 
@@ -677,6 +753,15 @@ void WorldStreamer3D::set_time_limit(double p_milliseconds) {
 
 void WorldStreamer3D::set_editor_preview(bool p_enabled) {
 	editor_preview = p_enabled;
+}
+
+void WorldStreamer3D::set_far_view_distance(real_t p_distance) {
+	ERR_FAIL_COND(!Math::is_finite(p_distance));
+	far_view_distance = MAX(p_distance, (real_t)0.0);
+}
+
+void WorldStreamer3D::set_far_view_max_triangles(int p_triangles) {
+	far_view_max_triangles = MAX(p_triangles, 64);
 }
 
 void WorldStreamer3D::add_target(Node3D *p_target) {
@@ -730,6 +815,18 @@ void WorldStreamer3D::_notification(int p_what) {
 #endif // TOOLS_ENABLED
 		} break;
 
+		case NOTIFICATION_ENTER_WORLD: {
+			set_notify_transform(true);
+		} break;
+
+		case NOTIFICATION_EXIT_WORLD: {
+			far_view.hide();
+		} break;
+
+		case NOTIFICATION_TRANSFORM_CHANGED: {
+			far_view.set_transform(get_global_transform());
+		} break;
+
 		case NOTIFICATION_INTERNAL_PROCESS: {
 			_update();
 		} break;
@@ -749,6 +846,14 @@ void WorldStreamer3D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_time_limit"), &WorldStreamer3D::get_time_limit);
 	ClassDB::bind_method(D_METHOD("set_editor_preview", "enabled"), &WorldStreamer3D::set_editor_preview);
 	ClassDB::bind_method(D_METHOD("is_editor_preview"), &WorldStreamer3D::is_editor_preview);
+
+	ClassDB::bind_method(D_METHOD("set_far_view_distance", "distance"), &WorldStreamer3D::set_far_view_distance);
+	ClassDB::bind_method(D_METHOD("get_far_view_distance"), &WorldStreamer3D::get_far_view_distance);
+	ClassDB::bind_method(D_METHOD("set_far_view_max_triangles", "triangles"), &WorldStreamer3D::set_far_view_max_triangles);
+	ClassDB::bind_method(D_METHOD("get_far_view_max_triangles"), &WorldStreamer3D::get_far_view_max_triangles);
+	ClassDB::bind_method(D_METHOD("bake_far_view", "force"), &WorldStreamer3D::bake_far_view, DEFVAL(false));
+	ClassDB::bind_method(D_METHOD("is_far_view_loaded"), &WorldStreamer3D::is_far_view_loaded);
+	ClassDB::bind_method(D_METHOD("get_far_view_tile_count"), &WorldStreamer3D::get_far_view_tile_count);
 
 	ClassDB::bind_method(D_METHOD("add_target", "target"), &WorldStreamer3D::add_target);
 	ClassDB::bind_method(D_METHOD("remove_target", "target"), &WorldStreamer3D::remove_target);
@@ -774,6 +879,10 @@ void WorldStreamer3D::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "unload_margin", PROPERTY_HINT_RANGE, "0,512,1,or_greater,suffix:m"), "set_unload_margin", "get_unload_margin");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "time_limit", PROPERTY_HINT_RANGE, "0.1,16,0.1,or_greater,suffix:ms"), "set_time_limit", "get_time_limit");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "editor_preview"), "set_editor_preview", "is_editor_preview");
+
+	ADD_GROUP("Far View", "far_view_");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "far_view_distance", PROPERTY_HINT_RANGE, "0,16384,1,or_greater,suffix:m"), "set_far_view_distance", "get_far_view_distance");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "far_view_max_triangles", PROPERTY_HINT_RANGE, "256,16384,1,or_greater"), "set_far_view_max_triangles", "get_far_view_max_triangles");
 
 	const PropertyInfo cell(Variant::VECTOR2I, "cell");
 	const PropertyInfo root(Variant::OBJECT, "root", PROPERTY_HINT_NODE_TYPE, Node3D::get_class_static());

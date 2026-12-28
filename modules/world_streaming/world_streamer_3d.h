@@ -30,6 +30,8 @@
 
 #pragma once
 
+#include "world_far_view.h"
+
 #include "core/object/worker_thread_pool.h"
 #include "core/templates/hash_map.h"
 #include "core/templates/local_vector.h"
@@ -38,6 +40,7 @@
 
 class Camera3D;
 class PackedScene;
+class WorldFarViewBaker;
 
 // Loads the square cells of a large world around its targets and unloads them again.
 //
@@ -95,6 +98,8 @@ class WorldStreamer3D : public Node3D {
 	real_t unload_margin = 64.0;
 	double time_limit = 2.0;
 	bool editor_preview = true;
+	real_t far_view_distance = 4096.0;
+	int far_view_max_triangles = 4096;
 
 	mutable HashMap<Vector2i, String> paths; // Of the files in the directory.
 	HashMap<Vector2i, Cell *> cells;
@@ -103,6 +108,9 @@ class WorldStreamer3D : public Node3D {
 	mutable bool paths_dirty = true;
 	bool targets_dirty = true;
 	bool remove_next = false;
+
+	WorldFarView far_view;
+	bool loaded_cells_dirty = true; // For the far view.
 
 	static void _instantiate(Cell *p_cell);
 	static void _instantiate_task(void *p_cell);
@@ -118,6 +126,7 @@ class WorldStreamer3D : public Node3D {
 	void _add_step(Cell *p_cell);
 	void _remove_step(Cell *p_cell);
 	bool _step();
+	void _update_far_view();
 	void _update();
 	void _clear();
 
@@ -151,6 +160,18 @@ public:
 
 	void set_editor_preview(bool p_enabled);
 	bool is_editor_preview() const { return editor_preview; }
+
+	void set_far_view_distance(real_t p_distance);
+	real_t get_far_view_distance() const { return far_view_distance; }
+
+	void set_far_view_max_triangles(int p_triangles);
+	int get_far_view_max_triangles() const { return far_view_max_triangles; }
+
+	Error start_far_view_baker(WorldFarViewBaker &r_baker, bool p_force); // For the editor, which shows the progress.
+	void reload_far_view();
+	Error bake_far_view(bool p_force = false);
+	bool is_far_view_loaded() const;
+	int get_far_view_tile_count() const { return far_view.get_drawn_tile_count(); }
 
 	void add_target(Node3D *p_target);
 	void remove_target(Node3D *p_target);

@@ -30,6 +30,8 @@
 
 #include "world_streamer_editor_plugin.h"
 
+#include "../world_far_view_baker.h"
+
 #include "core/io/dir_access.h"
 #include "core/io/file_access.h"
 #include "core/io/resource_loader.h"
@@ -270,6 +272,38 @@ void WorldStreamerEditorPlugin::_open_cell() {
 	EditorNode::get_singleton()->open_scene(path);
 }
 
+void WorldStreamerEditorPlugin::_bake_far_view() {
+	WorldStreamer3D *streamer = _get_streamer();
+	if (!streamer) {
+		return;
+	}
+	EditorToaster *toaster = EditorToaster::get_singleton();
+	const String directory = streamer->get_cells_directory();
+	if (directory.is_empty() || !DirAccess::dir_exists_absolute(directory)) {
+		toaster->popup_str(TTR("Set the Cells Directory property of the WorldStreamer3D to an existing folder first."), EditorToaster::SEVERITY_WARNING);
+		return;
+	}
+	WorldFarViewBaker baker;
+	Error error = streamer->start_far_view_baker(baker, false);
+	bool canceled = false;
+	if (error == OK) {
+		EditorProgress progress("bake_far_view", TTR("Baking Far View"), baker.get_steps_total(), true);
+		while (!canceled && baker.step()) {
+			canceled = progress.step(vformat(TTR("%d of %d tiles"), baker.get_steps_done(), baker.get_steps_total()), baker.get_steps_done());
+		}
+		error = baker.get_error();
+	}
+	streamer->reload_far_view();
+	EditorFileSystem::get_singleton()->scan_changes();
+	if (error != OK) {
+		toaster->popup_str(TTR("Can't bake the far view. See the Output panel for the reason."), EditorToaster::SEVERITY_ERROR);
+	} else if (canceled) {
+		toaster->popup_str(TTR("The far view isn't complete. Bake it again to continue."), EditorToaster::SEVERITY_WARNING);
+	} else {
+		toaster->popup_str(vformat(TTR("The far view is up to date. Baked %d tiles that had changed."), baker.get_baked_count()));
+	}
+}
+
 void WorldStreamerEditorPlugin::_update_toolbar() {
 	const WorldStreamer3D *streamer = _get_streamer();
 	const Camera3D *camera = _get_editor_camera();
@@ -304,6 +338,7 @@ void WorldStreamerEditorPlugin::_notification(int p_what) {
 			const Ref<Theme> theme = EditorNode::get_singleton()->get_editor_theme();
 			move_button->set_button_icon(theme->get_icon(SNAME("Save"), EditorStringName(EditorIcons)));
 			open_button->set_button_icon(theme->get_icon(SNAME("PackedScene"), EditorStringName(EditorIcons)));
+			bake_button->set_button_icon(theme->get_icon(SNAME("Bake"), EditorStringName(EditorIcons)));
 			set_process(toolbar->is_visible());
 		} break;
 
@@ -337,6 +372,13 @@ WorldStreamerEditorPlugin::WorldStreamerEditorPlugin() {
 	open_button->set_tooltip_text(TTR("Open the scene of the cell that the 3D view's camera is in."));
 	open_button->connect(SceneStringName(pressed), callable_mp(this, &WorldStreamerEditorPlugin::_open_cell));
 	toolbar->add_child(open_button);
+
+	bake_button = memnew(Button);
+	bake_button->set_theme_type_variation(SceneStringName(FlatButton));
+	bake_button->set_text(TTRC("Bake Far View"));
+	bake_button->set_tooltip_text(TTRC("Create the simplified versions of the cells that are shown beyond the load distance. Only cells that have changed since the last time are baked."));
+	bake_button->connect(SceneStringName(pressed), callable_mp(this, &WorldStreamerEditorPlugin::_bake_far_view));
+	toolbar->add_child(bake_button);
 
 	add_control_to_container(CONTAINER_SPATIAL_EDITOR_MENU, toolbar);
 }
