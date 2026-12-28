@@ -45,7 +45,7 @@
 
 // careful, these may run in different threads than the rendering server
 
-int RenderingServerDefault::changes = 0;
+SafeFlag RenderingServerDefault::changed;
 
 /* FREE */
 
@@ -234,7 +234,7 @@ double RenderingServerDefault::get_frame_setup_time_cpu() const {
 }
 
 bool RenderingServerDefault::has_changed() const {
-	return changes > 0;
+	return changed.is_set();
 }
 
 void RenderingServerDefault::_init() {
@@ -444,9 +444,9 @@ void RenderingServerDefault::sync() {
 
 void RenderingServerDefault::draw(bool p_present, double frame_step) {
 	ERR_FAIL_COND_MSG(!Thread::is_main_thread(), "Manually triggering the draw function from the RenderingServer can only be done on the main thread. Call this function from the main thread or use call_deferred().");
-	// Needs to be done before changes is reset to 0, to not force the editor to redraw.
+	// Needs to be done before the changed flag is cleared, to not force the editor to redraw.
 	RS::get_singleton()->emit_signal(SNAME("frame_pre_draw"));
-	changes = 0;
+	changed.clear();
 	if (create_thread) {
 		command_queue.push(this, &RenderingServerDefault::_draw, p_present, frame_step);
 	} else {

@@ -34,6 +34,7 @@
 #include "core/os/thread.h"
 #include "core/templates/command_queue_mt.h"
 #include "core/templates/hash_map.h"
+#include "core/templates/safe_refcount.h"
 #include "servers/rendering/renderer_canvas_cull.h"
 #include "servers/rendering/renderer_compositor.h"
 #include "servers/rendering/renderer_viewport.h"
@@ -59,7 +60,8 @@ class RenderingServerDefault : public RenderingServer {
 
 	};
 
-	static int changes;
+	// Atomic, because the calls that request a redraw can come from any thread, e.g. when a resource loads in the background.
+	static SafeFlag changed;
 	RID test_cube;
 
 	List<Callable> frame_drawn_callbacks;
@@ -103,13 +105,13 @@ public:
 
 #ifdef DEBUG_CHANGES
 	_FORCE_INLINE_ static void redraw_request() {
-		changes++;
+		changed.set();
 		_changes_changed();
 	}
 
 #else
 	_FORCE_INLINE_ static void redraw_request() {
-		changes++;
+		changed.set();
 	}
 #endif
 
