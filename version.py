@@ -7,4 +7,4 @@ status = "rc"
 module_config = ""
 website = "https://github.com/mrgyarmati/forgedot"
 docs = "4.8"
-forgedot_release = 3
+forgedot_release = 4

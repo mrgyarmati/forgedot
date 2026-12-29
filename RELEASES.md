@@ -8,7 +8,11 @@ the downloads. For the changes that come from Godot itself, see
 [How versions work](#how-versions-work) and [how to make a release](#making-a-release)
 are explained at the end.
 
-## Next release
+## 4.8.1-f4
+
+Large worlds with a horizon: a simplified view of distant cells, cheaper sun shadows,
+and fast 3D navigation while cells load. It is based on the same Godot version as
+4.8.1-f3.
 
 ### New
 
@@ -55,6 +59,32 @@ on a 4-core cloud computer.
 
 - The class reference of `WorldStreamer3D` warns about the limit for physics bodies,
   which a large world can exceed, and about cells beyond the edge of the map.
+
+### Updating from 4.8.1-f3
+
+Install the export templates of this release again, even if you have those of
+4.8.1-f3. Both use the same folder, so the editor does not notice that the old ones
+are outdated.
+
+### Known limits
+
+- `WorldStreamer3D`, its far view, `InstanceMap3D`, and cached sun shadows have not been
+  measured on low-end computers yet.
+- A single node that is expensive to add, such as one with a large collision mesh, can
+  exceed the time limit of `WorldStreamer3D`.
+- The far view doesn't show changes made in the running game, casts no shadows, and
+  changes to the full cell at once, without a fade.
+- Cached sun shadows work for one light in one viewport at a time. A changed shader
+  parameter of a material only shows in the shadow at the next update of the cache.
+- The brush places instances upright and has no slope limit. Single instances can't
+  be selected or moved in the editor yet. Painted instances don't follow the ground
+  when it is changed later.
+- 2D navigation is not faster. Only 3D navigation has changed.
+- The downloads are for 64-bit Windows on Intel and AMD processors. For other
+  platforms, build the editor and the export templates from source. Godot's own
+  export templates do not contain Forgedot's features.
+- The downloads do not support C#.
+- The project manager's update check looks for new versions of Godot, not Forgedot.
 
 ## 4.8.1-f3
 
