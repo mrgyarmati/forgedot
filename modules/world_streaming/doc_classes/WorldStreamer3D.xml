@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8" ?>
-<class name="WorldStreamer3D" inherits="Node3D" api_type="core" keywords="open world, streaming, chunk, partition, terrain" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+<class name="WorldStreamer3D" inherits="Node3D" api_type="core" keywords="open world, streaming, chunk, partition, terrain, lod, hlod, far view, horizon" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
 	<brief_description>
 		Loads and unloads the parts of a large world around one or more nodes.
 	</brief_description>
@@ -34,6 +34,8 @@
 		[/codeblock]
 		[b]Files:[/b] The scene of the cell at [code]Vector2i(3, -2)[/code] is [code]cell_3_-2.tscn[/code] or [code]cell_3_-2.scn[/code] in [member cells_directory]. Its root must be a [Node3D], and is placed at the center of the cell. Cell [code]Vector2i(0, 0)[/code] has a corner at the origin of this node and extends to positive X and Z. A cell without a file gets an empty [Node3D], which scripts can fill when [signal cell_prepared] or [signal cell_loaded] is emitted.
 		[b]In the editor:[/b] The cells around the camera are shown as a preview. To put nodes into cells, add them as children of this node and press [b]Move Children into Cells[/b] in the toolbar of the 3D view. To change a cell, press [b]Open Cell[/b].
+		[b]Far view:[/b] Cells that aren't loaded can be shown as simplified versions, so that hills and forests fill the horizon. Press [b]Bake Far View[/b] in the toolbar of the 3D view, or call [method bake_far_view], and do so again after changing cells. Cells far away are merged into larger tiles, so a long view distance costs little. [member Camera3D.far] must be large enough to see them. The far view has no collision, casts no shadows and doesn't change in the running game.
+		[b]What the far view contains:[/b] Visible [MeshInstance3D], [MultiMeshInstance3D] and [GridMap] nodes in the files of the cells, and nodes with a [code]@tool[/code] script that have a method [code]get_meshes()[/code] like [method GridMap.get_meshes]. Each material becomes a color, from its albedo color and texture and from vertex colors. For a [ShaderMaterial], or to choose another color, call [code]set_meta("far_view_color", color)[/code] on the material and save it. Nodes whose [member GeometryInstance3D.visibility_range_end] is at most [member load_distance] are left out, which is useful for grass and other small things. Transparent materials with an alpha below [code]0.5[/code], [CSGShape3D] nodes, and everything that scripts add in the running game are left out, too. An [InstanceMap3D] outside of the cells draws its own instances at every distance.
 		[b]How nodes are added:[/b] A plain [Node3D] or [Node] without a script, such as one that only groups others, is added before its children, which then follow one by one. Its children can therefore be ready before their siblings exist. Use [signal cell_loaded] for anything that needs the whole cell. All other nodes, and instances of other scenes, are added together with everything below them, as usual. A very large one can still take longer than [member time_limit], so build cells from many small nodes.
 		[b]Threads:[/b] The nodes and scripts of a cell are created on another thread, outside of the tree. Their [method Object._init] and property setters must not use nodes that are in the tree. [method Node._enter_tree] and [method Node._ready] are called on the main thread.
 		[b]Multiplayer:[/b] This node doesn't send anything over the network. On the server, add every player as a target. On a client, add only the local player. The paths of nodes in cells are the same on every peer, but a peer can only receive calls and synchronization for the cells it has loaded.
@@ -51,6 +53,14 @@
 			<param index="0" name="target" type="Node3D" />
 			<description>
 				Keeps the cells around [param target] loaded from now on, wherever it moves. Without targets, nothing is loaded. Targets that are outside of the tree are ignored until they return, and freed ones are dropped automatically.
+			</description>
+		</method>
+		<method name="bake_far_view">
+			<return type="int" enum="Error" />
+			<param index="0" name="force" type="bool" default="false" />
+			<description>
+				Creates the simplified versions of all cells and saves them in the folder [code]far_view[/code] in [member cells_directory]. Tiles whose cells haven't changed are skipped, unless [param force] is [code]true[/code]. Changes in files that a cell uses, such as meshes and textures, are noticed. Those in scripts aren't.
+				This can take minutes for a large world and blocks until it is done. It is meant for tools that generate worlds, and also works with [code]--headless[/code]. Exported projects can't write to [code]res://[/code].
 			</description>
 		</method>
 		<method name="get_cell_at" qualifiers="const">
@@ -95,6 +105,12 @@
 				Returns what was stored with [method set_cell_state] or [method set_state], or [code]null[/code].
 			</description>
 		</method>
+		<method name="get_far_view_tile_count" qualifiers="const">
+			<return type="int" />
+			<description>
+				Returns the number of far view tiles that are shown now, including those outside of the camera's view. Each one is a single draw call. Use this to measure performance.
+			</description>
+		</method>
 		<method name="get_loaded_cells" qualifiers="const">
 			<return type="Vector2i[]" />
 			<description>
@@ -120,6 +136,12 @@
 			<param index="0" name="cell" type="Vector2i" />
 			<description>
 				Returns [code]true[/code] if all nodes of a cell are in the tree.
+			</description>
+		</method>
+		<method name="is_far_view_loaded" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] if all far view tiles that the current camera needs are in memory, or if the far view is turned off. Use this together with [method is_area_loaded] to end a loading screen. It is [code]false[/code] while there is no camera, because nothing is loaded then.
 			</description>
 		</method>
 		<method name="reload_cell">
@@ -161,6 +183,12 @@
 		</member>
 		<member name="editor_preview" type="bool" setter="set_editor_preview" getter="is_editor_preview" default="true">
 			If [code]true[/code], the cells around the camera are shown in the 3D editor. They can't be edited there and aren't saved with the scene.
+		</member>
+		<member name="far_view_distance" type="float" setter="set_far_view_distance" getter="get_far_view_distance" default="4096.0">
+			Simplified versions of the cells are shown up to this distance from the camera, in meters. [code]0[/code] turns the far view off. Nothing is shown before it is baked, see [method bake_far_view].
+		</member>
+		<member name="far_view_max_triangles" type="int" setter="set_far_view_max_triangles" getter="get_far_view_max_triangles" default="4096">
+			The most triangles that a tile of the far view can have, apart from a narrow strip along its edges that hides gaps. Tiles of flat ground use fewer. Lower this for slow graphics cards, or raise it for a more detailed horizon. The far view must be baked again afterwards.
 		</member>
 		<member name="load_distance" type="float" setter="set_load_distance" getter="get_load_distance" default="512.0">
 			Cells are loaded when a target is closer to them than this, in meters. The distance is measured to the nearest side of the cell. It must leave enough time to load a cell before a target gets there. At most 32 cells are loaded in each direction.

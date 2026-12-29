@@ -10,6 +10,20 @@ are explained at the end.
 
 ## Next release
 
+### New
+
+- **Far view for `WorldStreamer3D`.** Cells beyond the load distance can be shown as
+  simplified versions, so that hills and forests fill the horizon. Press
+  **Bake Far View** in the 3D editor, or call `bake_far_view()` from a tool. Baking
+  again only updates cells that have changed.
+
+In a hilly 8×8 km test world of 1,024 cells with up to 600 trees each, baking took
+about 55 seconds on a 4-core cloud computer and made 45 MB of files. With a view of
+8 km, the far view added about 75 draw calls and 280,000 triangles per frame. On a fast
+PC (Radeon RX 9070 XT, Ryzen 9 5950X, 1920×1080), it added at most 0.12 ms to the average
+frame with any renderer, and about 16 MB of video memory. It hasn't been measured on a
+slow PC yet.
+
 ### Improved
 
 - **3D navigation in large worlds.** Adding or removing a navigation region compared

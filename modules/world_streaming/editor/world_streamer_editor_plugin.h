@@ -45,6 +45,7 @@ class WorldStreamerEditorPlugin : public EditorPlugin {
 	HBoxContainer *toolbar = nullptr;
 	Button *move_button = nullptr;
 	Button *open_button = nullptr;
+	Button *bake_button = nullptr;
 
 	ObjectID streamer_id;
 	Vector2i camera_cell;
@@ -54,6 +55,7 @@ class WorldStreamerEditorPlugin : public EditorPlugin {
 	WorldStreamer3D *_get_streamer() const;
 	void _move_children();
 	void _open_cell();
+	void _bake_far_view();
 	void _update_toolbar();
 
 	// Does nothing if the file isn't as expected, so that undoing never loses later changes.
