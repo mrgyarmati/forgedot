@@ -22,6 +22,24 @@ about 55 seconds on a 4-core cloud computer and made 45 MB of files. With a view
 8 km, the far view added about 60 draw calls and at most 280,000 triangles per frame.
 Frame times on a graphics card have not been measured yet.
 
+### Improved
+
+- **3D navigation in large worlds.** Adding or removing a navigation region compared
+  every open edge on the map with every other, which made streamed cells join their
+  neighbors late. In a test with a 4×4 group of 256 m cells and 400 obstacles per cell,
+  the map was up to date 0.15 seconds after adding a cell, compared to 8.4 seconds.
+- **3D path searches** no longer look at every polygon on the map. In the same test,
+  40 searches over 40 m took 4 ms instead of 104 ms, and 40 searches over 300 m took
+  18 ms instead of 141 ms. Finding the closest point on the map is faster, too.
+
+Both find the same connections and paths as before. This was measured without drawing,
+on a 4-core cloud computer.
+
+### Documentation
+
+- The class reference of `WorldStreamer3D` warns about the limit for physics bodies,
+  which a large world can exceed, and about cells beyond the edge of the map.
+
 ## 4.8.1-f3
 
 Large worlds that load around the players, and a tree brush that works on Terrain3D's

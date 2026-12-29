@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "core/math/aabb.h"
 #include "core/math/vector3.h"
 #include "core/templates/hashfuncs.h"
 #include "core/templates/local_vector.h"
@@ -103,8 +104,16 @@ struct Polygon {
 
 	LocalVector<Vector3> vertices;
 
+	/// Bounds of the vertices, to skip distant polygons quickly in queries.
+	AABB bounds;
+
 	real_t surface_area = 0.0;
 };
+
+/// Returns the squared distance from a point to the closest point of an AABB, or `0` if the point is inside.
+_FORCE_INLINE_ real_t get_aabb_distance_squared(const AABB &p_aabb, const Vector3 &p_point) {
+	return p_point.distance_squared_to(p_point.clamp(p_aabb.position, p_aabb.position + p_aabb.size));
+}
 
 struct NavigationPoly {
 	/// This poly.
@@ -121,8 +130,8 @@ struct NavigationPoly {
 
 	/// The entry position of this poly.
 	Vector3 entry;
-	/// The distance traveled until now (g cost).
-	real_t traveled_distance = 0.0;
+	/// The distance traveled until now (g cost). Not reached yet by default, as after `reset()`.
+	real_t traveled_distance = FLT_MAX;
 	/// The distance to the destination (h cost).
 	real_t distance_to_destination = 0.0;
 
