@@ -159,6 +159,22 @@ CopyEffects::CopyEffects(BitField<RasterEffects> p_raster_effects) {
 	}
 
 	{
+		// Initialize depth copy
+		Vector<String> copy_modes;
+		copy_modes.push_back("\n");
+
+		copy_depth.shader.initialize(copy_modes);
+
+		copy_depth.shader_version = copy_depth.shader.version_create();
+		RID shader = copy_depth.shader.version_get_shader(copy_depth.shader_version, 0);
+		RD::PipelineDepthStencilState dss;
+		dss.enable_depth_test = true;
+		dss.depth_compare_operator = RD::COMPARE_OP_ALWAYS;
+		dss.enable_depth_write = true;
+		copy_depth.pipeline.setup(shader, RD::RENDER_PRIMITIVE_TRIANGLES, RD::PipelineRasterizationState(), RD::PipelineMultisampleState(), dss, RD::PipelineColorBlendState(), 0);
+	}
+
+	{
 		// Initialize cubemap to octmap copier.
 		cube_to_octmap.shader.initialize({ "" });
 		cube_to_octmap.shader_version = cube_to_octmap.shader.version_create();
@@ -391,6 +407,7 @@ CopyEffects::~CopyEffects() {
 	}
 
 	copy_to_fb.shader.version_free(copy_to_fb.shader_version);
+	copy_depth.shader.version_free(copy_depth.shader_version);
 	cube_to_dp.shader.version_free(cube_to_dp.shader_version);
 	cube_to_octmap.shader.version_free(cube_to_octmap.shader_version);
 
@@ -1113,6 +1130,39 @@ void CopyEffects::copy_cubemap_to_dp(RID p_source_rd_texture, RID p_dst_framebuf
 
 	RD::get_singleton()->draw_list_set_push_constant(draw_list, &push_constant, sizeof(CopyToDPPushConstant));
 	RD::get_singleton()->draw_list_draw(draw_list, true);
+	RD::get_singleton()->draw_list_end();
+}
+
+void CopyEffects::copy_depth_rects(RID p_source_rd_texture, RID p_dst_framebuffer, const Rect2i &p_region, const LocalVector<Rect2i> &p_rects) {
+	if (p_rects.is_empty()) {
+		return;
+	}
+
+	UniformSetCacheRD *uniform_set_cache = UniformSetCacheRD::get_singleton();
+	ERR_FAIL_NULL(uniform_set_cache);
+	MaterialStorage *material_storage = MaterialStorage::get_singleton();
+	ERR_FAIL_NULL(material_storage);
+
+	RID default_sampler = material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
+	RD::Uniform u_source_rd_texture(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>({ default_sampler, p_source_rd_texture }));
+
+	RID shader = copy_depth.shader.version_get_shader(copy_depth.shader_version, 0);
+	ERR_FAIL_COND(shader.is_null());
+
+	// The previous contents do not have to be loaded if all of them are replaced.
+	const bool copy_all = p_rects.size() == 1 && p_rects[0] == p_region;
+	RD::DrawListID draw_list = RD::get_singleton()->draw_list_begin(p_dst_framebuffer, copy_all ? RD::DRAW_CLEAR_DEPTH : RD::DRAW_DEFAULT_ALL, Vector<Color>(), 0.0f, 0, p_region);
+	RD::get_singleton()->draw_list_bind_render_pipeline(draw_list, copy_depth.pipeline.get_render_pipeline(RD::INVALID_ID, RD::get_singleton()->framebuffer_get_format(p_dst_framebuffer)));
+	RD::get_singleton()->draw_list_bind_uniform_set(draw_list, uniform_set_cache->get_cache(shader, 0, u_source_rd_texture), 0);
+	for (const Rect2i &rect : p_rects) {
+		CopyDepthPushConstant push_constant;
+		push_constant.rect[0] = float(rect.position.x - p_region.position.x) / p_region.size.x;
+		push_constant.rect[1] = float(rect.position.y - p_region.position.y) / p_region.size.y;
+		push_constant.rect[2] = float(rect.size.x) / p_region.size.x;
+		push_constant.rect[3] = float(rect.size.y) / p_region.size.y;
+		RD::get_singleton()->draw_list_set_push_constant(draw_list, &push_constant, sizeof(CopyDepthPushConstant));
+		RD::get_singleton()->draw_list_draw(draw_list, false, 1u, 6u);
+	}
 	RD::get_singleton()->draw_list_end();
 }
 

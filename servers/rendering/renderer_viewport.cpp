@@ -1279,6 +1279,12 @@ void RendererViewport::viewport_set_prev_camera_data(RID p_viewport, const Rende
 	}
 }
 
+Size2i RendererViewport::viewport_get_size(RID p_viewport) const {
+	const Viewport *viewport = viewport_owner.get_or_null(p_viewport);
+	ERR_FAIL_NULL_V(viewport, Size2i());
+	return viewport->size;
+}
+
 const RendererSceneRender::CameraData *RendererViewport::viewport_get_prev_camera_data(RID p_viewport) {
 	const Viewport *viewport = viewport_owner.get_or_null(p_viewport);
 	ERR_FAIL_NULL_V(viewport, nullptr);

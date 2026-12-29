@@ -184,6 +184,12 @@ private:
 	ShadowMode shadow_mode;
 	SkyMode sky_mode = SKY_MODE_LIGHT_AND_SKY;
 
+	bool shadow_cache_enabled = false;
+	real_t shadow_cache_angle_tolerance = 0.1;
+	bool shadow_cache_freeze_materials = false;
+
+	void _update_shadow_cache();
+
 protected:
 	static void _bind_methods();
 	void _validate_property(PropertyInfo &p_property) const;
@@ -194,6 +200,15 @@ public:
 
 	void set_blend_splits(bool p_enable);
 	bool is_blend_splits_enabled() const;
+
+	void set_shadow_cache_enabled(bool p_enabled);
+	bool is_shadow_cache_enabled() const;
+
+	void set_shadow_cache_angle_tolerance(real_t p_degrees);
+	real_t get_shadow_cache_angle_tolerance() const;
+
+	void set_shadow_cache_freeze_materials(bool p_freeze);
+	bool is_shadow_cache_freezing_materials() const;
 
 	void set_sky_mode(SkyMode p_mode);
 	SkyMode get_sky_mode() const;

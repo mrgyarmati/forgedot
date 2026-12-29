@@ -549,6 +549,8 @@ void MeshStorage::mesh_surface_update_vertex_region(RID p_mesh, int p_surface, i
 	glBindBuffer(GL_ARRAY_BUFFER, mesh->surfaces[p_surface]->vertex_buffer);
 	glBufferSubData(GL_ARRAY_BUFFER, p_offset, data_size, r);
 	glBindBuffer(GL_ARRAY_BUFFER, 0);
+
+	mesh->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_GEOMETRY_DATA);
 }
 
 void MeshStorage::mesh_surface_update_attribute_region(RID p_mesh, int p_surface, int p_offset, const Vector<uint8_t> &p_data) {
@@ -564,6 +566,8 @@ void MeshStorage::mesh_surface_update_attribute_region(RID p_mesh, int p_surface
 	glBindBuffer(GL_ARRAY_BUFFER, mesh->surfaces[p_surface]->attribute_buffer);
 	glBufferSubData(GL_ARRAY_BUFFER, p_offset, data_size, r);
 	glBindBuffer(GL_ARRAY_BUFFER, 0);
+
+	mesh->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_GEOMETRY_DATA);
 }
 
 void MeshStorage::mesh_surface_update_skin_region(RID p_mesh, int p_surface, int p_offset, const Vector<uint8_t> &p_data) {
@@ -579,6 +583,8 @@ void MeshStorage::mesh_surface_update_skin_region(RID p_mesh, int p_surface, int
 	glBindBuffer(GL_ARRAY_BUFFER, mesh->surfaces[p_surface]->skin_buffer);
 	glBufferSubData(GL_ARRAY_BUFFER, p_offset, data_size, r);
 	glBindBuffer(GL_ARRAY_BUFFER, 0);
+
+	mesh->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_GEOMETRY_DATA);
 }
 
 void MeshStorage::mesh_surface_update_index_region(RID p_mesh, int p_surface, int p_offset, const Vector<uint8_t> &p_data) {
@@ -594,6 +600,8 @@ void MeshStorage::mesh_surface_update_index_region(RID p_mesh, int p_surface, in
 	glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, mesh->surfaces[p_surface]->index_buffer);
 	glBufferSubData(GL_ELEMENT_ARRAY_BUFFER, p_offset, data_size, r);
 	glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+
+	mesh->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_GEOMETRY_DATA);
 }
 
 void MeshStorage::mesh_surface_set_material(RID p_mesh, int p_surface, RID p_material) {
@@ -2120,6 +2128,8 @@ void MeshStorage::_multimesh_set_buffer(RID p_multimesh, const Vector<float> &p_
 			multimesh->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_AABB);
 		}
 	}
+
+	multimesh->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_GEOMETRY_DATA);
 }
 
 RID MeshStorage::_multimesh_get_command_buffer_rd_rid(RID p_multimesh) const {
@@ -2318,6 +2328,8 @@ void MeshStorage::_update_dirty_multimesh(MultiMesh *p_multimesh, bool p_uses_mo
 				p_multimesh->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_AABB);
 			}
 		}
+
+		p_multimesh->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_GEOMETRY_DATA);
 	}
 }
 

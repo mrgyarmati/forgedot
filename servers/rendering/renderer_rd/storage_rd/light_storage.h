@@ -77,6 +77,9 @@ private:
 		RSE::LightOmniShadowMode omni_shadow_mode = RSE::LIGHT_OMNI_SHADOW_DUAL_PARABOLOID;
 		RSE::LightDirectionalShadowMode directional_shadow_mode = RSE::LIGHT_DIRECTIONAL_SHADOW_ORTHOGONAL;
 		bool directional_blend_splits = false;
+		bool directional_shadow_cache_enabled = false;
+		float directional_shadow_cache_angle_tolerance = 0.1;
+		bool directional_shadow_cache_freeze_materials = false;
 		RSE::LightDirectionalSkyMode directional_sky_mode = RSE::LIGHT_DIRECTIONAL_SKY_MODE_LIGHT_AND_SKY;
 		Vector2 area_size = Vector2(1, 1);
 		bool area_normalize_energy = true;
@@ -451,7 +454,16 @@ private:
 		int size = 0;
 		bool use_16_bits = true;
 		int current_light = 0;
+
+		// Same size and format as the atlas, but with the shadows of static objects only.
+		bool cache_enabled = false;
+		RID cache_depth;
+		RID cache_fb;
+
+		uint64_t version = 1;
 	} directional_shadow;
+
+	void _free_directional_shadow_cache();
 
 	/* SHADOW CUBEMAPS */
 
@@ -524,6 +536,10 @@ public:
 	virtual void light_directional_set_shadow_mode(RID p_light, RSE::LightDirectionalShadowMode p_mode) override;
 	virtual void light_directional_set_blend_splits(RID p_light, bool p_enable) override;
 	virtual bool light_directional_get_blend_splits(RID p_light) const override;
+	virtual void light_directional_set_shadow_cache(RID p_light, bool p_enabled, float p_angle_tolerance, bool p_freeze_materials) override;
+	virtual bool light_directional_is_shadow_cache_enabled(RID p_light) const override;
+	virtual float light_directional_get_shadow_cache_angle_tolerance(RID p_light) const override;
+	virtual bool light_directional_is_shadow_cache_freezing_materials(RID p_light) const override;
 	virtual void light_directional_set_sky_mode(RID p_light, RSE::LightDirectionalSkyMode p_mode) override;
 	virtual RSE::LightDirectionalSkyMode light_directional_get_sky_mode(RID p_light) const override;
 
@@ -1176,6 +1192,8 @@ public:
 	virtual void directional_shadow_atlas_set_size(int p_size, bool p_16_bits = true) override;
 	virtual int get_directional_light_shadow_size(RID p_light_instance) override;
 	virtual void set_directional_shadow_count(int p_count) override;
+	virtual void set_directional_shadow_cache_enabled(bool p_enabled) override;
+	virtual uint64_t get_directional_shadow_atlas_version() const override { return directional_shadow.version; }
 
 	Rect2i get_directional_shadow_rect();
 	void update_directional_shadow_atlas();
@@ -1190,6 +1208,14 @@ public:
 
 	_FORCE_INLINE_ RID direction_shadow_get_fb() {
 		return directional_shadow.fb;
+	}
+
+	_FORCE_INLINE_ RID directional_shadow_cache_get_texture() {
+		return directional_shadow.cache_depth;
+	}
+
+	_FORCE_INLINE_ RID directional_shadow_cache_get_fb() {
+		return directional_shadow.cache_fb;
 	}
 
 	_FORCE_INLINE_ void directional_shadow_increase_current_light() {

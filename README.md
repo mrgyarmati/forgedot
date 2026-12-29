@@ -29,6 +29,7 @@ If there is none for your platform, [build it from source](#building-from-source
 | --- | --- | --- |
 | Large-scale instancing (`InstanceMap3D`) | Drawing 100,000 or more individually removable objects, such as trees and rocks, with stable IDs, saved changes, and collision only where it is needed | Available, in active development |
 | World streaming (`WorldStreamer3D`) | Loading and unloading the cells of a large world around one or more players, within a time limit per frame, with saved state per cell and a simplified far view | Available in source builds, in active development |
+| Cached sun shadows (`DirectionalLight3D`) | Drawing the shadows of static objects only when needed, instead of in every frame, to save time in large outdoor scenes | Available in source builds, in active development |
 
 Forgedot only takes on features that are useful to many kinds of games.
 Game-specific rules belong in game projects, not in the engine.
