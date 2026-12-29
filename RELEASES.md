@@ -8,7 +8,11 @@ the downloads. For the changes that come from Godot itself, see
 [How versions work](#how-versions-work) and [how to make a release](#making-a-release)
 are explained at the end.
 
-## Next release
+## 4.8.1-f4
+
+Large worlds with a horizon: a simplified view of distant cells, cheaper sun shadows,
+and fast 3D navigation while cells load. It is based on the same Godot version as
+4.8.1-f3.
 
 ### New
 
@@ -31,12 +35,21 @@ slow PC yet.
   a second shadow map in video memory. Shadows are about 25% less detailed at the same
   shadow map size.
 
-This was measured with 6,000 objects, 40 of them moving, on a 4-core cloud computer
-without a graphics card, where the processor does all the drawing. While the camera only
-turned, shadows took 77% less time per frame in Forward+ and 92% less in Mobile. While
-the camera also walked and the sun moved as in a 20-minute day, they took about half the
-time in all three renderers. Frames in which the cache is updated took up to 40% longer
-than the slowest frames without it. It hasn't been measured on a graphics card yet.
+On a fast PC (Radeon RX 9070 XT, Ryzen 9 5950X, 1920×1080), the average frame took 30 to
+44% less time with the cache, while the camera walked and turned and the sun moved as in
+a 20-minute day:
+
+| Renderer | 6,000 objects | 20,000 objects |
+| --- | --- | --- |
+| Forward+ (Vulkan) | 1.62 → 1.13 ms | 3.04 → 1.79 ms |
+| Forward+ (Direct3D 12) | 1.50 → 1.03 ms | 2.86 → 1.62 ms |
+| Mobile (Vulkan) | 2.02 → 1.36 ms | 5.27 → 3.03 ms |
+| Compatibility (OpenGL) | 3.10 → 1.99 ms | 7.75 → 5.43 ms |
+
+Frames that update the cache cost more. With 20,000 objects, the slowest 1% of frames
+took longer with the cache than without: at least 4.8 instead of 4.4 ms with Vulkan, and
+10.0 instead of 7.2 ms in Mobile. While the camera only turned, they were faster with the
+cache, too. It used 33 MB more video memory with a shadow map size of 4096.
 
 ### Improved
 
@@ -55,6 +68,32 @@ on a 4-core cloud computer.
 
 - The class reference of `WorldStreamer3D` warns about the limit for physics bodies,
   which a large world can exceed, and about cells beyond the edge of the map.
+
+### Updating from 4.8.1-f3
+
+Install the export templates of this release again, even if you have those of
+4.8.1-f3. Both use the same folder, so the editor does not notice that the old ones
+are outdated.
+
+### Known limits
+
+- `WorldStreamer3D`, its far view, `InstanceMap3D`, and cached sun shadows have not been
+  measured on low-end computers yet.
+- A single node that is expensive to add, such as one with a large collision mesh, can
+  exceed the time limit of `WorldStreamer3D`.
+- The far view doesn't show changes made in the running game, casts no shadows, and
+  changes to the full cell at once, without a fade.
+- Cached sun shadows work for one light in one viewport at a time. A changed shader
+  parameter of a material only shows in the shadow at the next update of the cache.
+- The brush places instances upright and has no slope limit. Single instances can't
+  be selected or moved in the editor yet. Painted instances don't follow the ground
+  when it is changed later.
+- 2D navigation is not faster. Only 3D navigation has changed.
+- The downloads are for 64-bit Windows on Intel and AMD processors. For other
+  platforms, build the editor and the export templates from source. Godot's own
+  export templates do not contain Forgedot's features.
+- The downloads do not support C#.
+- The project manager's update check looks for new versions of Godot, not Forgedot.
 
 ## 4.8.1-f3
 
