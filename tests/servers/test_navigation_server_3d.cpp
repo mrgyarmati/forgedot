@@ -979,6 +979,50 @@ TEST_SUITE("[Navigation3D]") {
 		navigation_server->physics_process(0.0);
 	}
 
+	TEST_CASE("[NavigationServer3D] Search limits should not cut off the path to the closest reachable position") {
+		NavigationServer3D *navigation_server = NavigationServer3D::get_singleton();
+		RID map = navigation_server->map_create();
+		navigation_server->map_set_active(map, true);
+		navigation_server->map_set_use_async_iterations(map, false);
+
+		// The target is on an island, so that the first search visits all 10 polygons of the strip.
+		RID region = create_strip_region(map, Vector3(0, 0, 0), Vector2(20, 2), 10);
+		RID region_island = create_strip_region(map, Vector3(30, 0, 0), Vector2(2, 2), 1);
+		navigation_server->physics_process(0.0);
+
+		Ref<NavigationPathQueryParameters3D> query_parameters;
+		query_parameters.instantiate();
+		query_parameters->set_map(map);
+		query_parameters->set_start_position(Vector3(1, 0, 1));
+		query_parameters->set_target_position(Vector3(31, 0, 1));
+		Ref<NavigationPathQueryResult3D> query_result;
+		query_result.instantiate();
+
+		// The path to the closest reachable position takes a second search, which must not count towards the limit.
+		// With 0 (unlimited), and with limits from just above the size of the strip to more than twice of it.
+		for (int max_polygons : { 0, 11, 15, 19, 20, 21, 30 }) {
+			CAPTURE(max_polygons);
+			query_parameters->set_path_search_max_polygons(max_polygons);
+			navigation_server->query_path(query_parameters, query_result);
+			const Vector<Vector3> path = query_result->get_path();
+			REQUIRE_GE(path.size(), 2);
+			CHECK(path[0].is_equal_approx(Vector3(1, 0, 1)));
+			CHECK(path[path.size() - 1].is_equal_approx(Vector3(20, 0, 1)));
+		}
+
+		// A limit below the size of the strip should still end the search early.
+		query_parameters->set_path_search_max_polygons(5);
+		navigation_server->query_path(query_parameters, query_result);
+		const Vector<Vector3> short_path = query_result->get_path();
+		REQUIRE_GE(short_path.size(), 2);
+		CHECK(short_path[short_path.size() - 1].is_equal_approx(Vector3(10, 0, 1)));
+
+		navigation_server->free_rid(region_island);
+		navigation_server->free_rid(region);
+		navigation_server->free_rid(map);
+		navigation_server->physics_process(0.0);
+	}
+
 	// FIXME: The race condition mentioned below is actually a problem and fails on CI (GH-90613).
 	/*
 	TEST_CASE("[NavigationServer3D] Server should be able to bake asynchronously") {

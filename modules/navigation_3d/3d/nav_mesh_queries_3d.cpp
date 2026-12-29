@@ -376,7 +376,7 @@ void NavMeshQueries3D::_query_task_build_path_corridor(NavMeshPathQueryTask3D &p
 
 	const HashMap<const NavBaseIteration3D *, LocalVector<LocalVector<Nav3D::Connection>>> &navbases_polygons_external_connections = p_map_iteration.navbases_polygons_external_connections;
 
-	// True if we reached the max polygon search count or distance from the begin position.
+	// True if we reached the max polygon search count or distance from the begin position, or if the limits no longer apply.
 	bool path_search_max_reached = false;
 
 	const float path_search_max_distance_sqr = p_query_task.path_search_max_distance * p_query_task.path_search_max_distance;
@@ -476,6 +476,10 @@ void NavMeshQueries3D::_query_task_build_path_corridor(NavMeshPathQueryTask3D &p
 			begin_navigation_poly.traveled_distance = 0;
 			least_cost_id = begin_poly_id;
 			reachable_end = nullptr;
+
+			// The search limits only apply to the search for the target. The new end polygon was found within them,
+			// so searching the way to it must not be cut off, or there would be no path at all.
+			path_search_max_reached = true;
 		} else {
 			// Pop the polygon with the lowest travel cost from the heap of traversable polygons.
 			least_cost_id = p_map_iteration.get_polygon_index(traversable_polys.pop()->poly);
