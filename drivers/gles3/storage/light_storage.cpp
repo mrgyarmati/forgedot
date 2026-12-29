@@ -319,6 +319,36 @@ bool LightStorage::light_directional_get_blend_splits(RID p_light) const {
 	return light->directional_blend_splits;
 }
 
+void LightStorage::light_directional_set_shadow_cache(RID p_light, bool p_enabled, float p_angle_tolerance, bool p_freeze_materials) {
+	Light *light = light_owner.get_or_null(p_light);
+	ERR_FAIL_NULL(light);
+
+	light->directional_shadow_cache_enabled = p_enabled;
+	light->directional_shadow_cache_angle_tolerance = p_angle_tolerance;
+	light->directional_shadow_cache_freeze_materials = p_freeze_materials;
+}
+
+bool LightStorage::light_directional_is_shadow_cache_enabled(RID p_light) const {
+	const Light *light = light_owner.get_or_null(p_light);
+	ERR_FAIL_NULL_V(light, false);
+
+	return light->directional_shadow_cache_enabled;
+}
+
+float LightStorage::light_directional_get_shadow_cache_angle_tolerance(RID p_light) const {
+	const Light *light = light_owner.get_or_null(p_light);
+	ERR_FAIL_NULL_V(light, 0.0);
+
+	return light->directional_shadow_cache_angle_tolerance;
+}
+
+bool LightStorage::light_directional_is_shadow_cache_freezing_materials(RID p_light) const {
+	const Light *light = light_owner.get_or_null(p_light);
+	ERR_FAIL_NULL_V(light, false);
+
+	return light->directional_shadow_cache_freeze_materials;
+}
+
 void LightStorage::light_directional_set_sky_mode(RID p_light, RSE::LightDirectionalSkyMode p_mode) {
 	Light *light = light_owner.get_or_null(p_light);
 	ERR_FAIL_NULL(light);
@@ -1709,36 +1739,45 @@ void LightStorage::shadow_atlas_update(RID p_atlas) {
 
 /* DIRECTIONAL SHADOW */
 
+static void _create_directional_shadow_texture(GLuint &r_depth, GLuint &r_fbo, int p_size, bool p_use_16_bits) {
+	glGenFramebuffers(1, &r_fbo);
+	glBindFramebuffer(GL_FRAMEBUFFER, r_fbo);
+
+	glGenTextures(1, &r_depth);
+	glActiveTexture(GL_TEXTURE0);
+	glBindTexture(GL_TEXTURE_2D, r_depth);
+
+	GLenum format = p_use_16_bits ? GL_DEPTH_COMPONENT16 : GL_DEPTH_COMPONENT24;
+	GLenum type = p_use_16_bits ? GL_UNSIGNED_SHORT : GL_UNSIGNED_INT;
+
+	glTexImage2D(GL_TEXTURE_2D, 0, format, p_size, p_size, 0, GL_DEPTH_COMPONENT, type, nullptr);
+
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_FUNC, GL_GREATER);
+
+	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, r_depth, 0);
+}
+
 // Create if necessary and clear.
-void LightStorage::update_directional_shadow_atlas() {
+void LightStorage::update_directional_shadow_atlas(bool p_clear) {
 	if (directional_shadow.depth == 0 && directional_shadow.size > 0) {
-		glGenFramebuffers(1, &directional_shadow.fbo);
-		glBindFramebuffer(GL_FRAMEBUFFER, directional_shadow.fbo);
-
-		glGenTextures(1, &directional_shadow.depth);
-		glActiveTexture(GL_TEXTURE0);
-		glBindTexture(GL_TEXTURE_2D, directional_shadow.depth);
-
-		GLenum format = directional_shadow.use_16_bits ? GL_DEPTH_COMPONENT16 : GL_DEPTH_COMPONENT24;
-		GLenum type = directional_shadow.use_16_bits ? GL_UNSIGNED_SHORT : GL_UNSIGNED_INT;
-
-		glTexImage2D(GL_TEXTURE_2D, 0, format, directional_shadow.size, directional_shadow.size, 0, GL_DEPTH_COMPONENT, type, nullptr);
-
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE);
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_FUNC, GL_GREATER);
-
-		glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, directional_shadow.depth, 0);
+		_create_directional_shadow_texture(directional_shadow.depth, directional_shadow.fbo, directional_shadow.size, directional_shadow.use_16_bits);
 	}
-	glUseProgram(0);
-	glDepthMask(GL_TRUE);
-	glBindFramebuffer(GL_FRAMEBUFFER, directional_shadow.fbo);
-	RasterizerUtilGLES3::clear_depth(0.0);
-	glClear(GL_DEPTH_BUFFER_BIT);
+	if (directional_shadow.cache_enabled && directional_shadow.cache_depth == 0 && directional_shadow.size > 0) {
+		_create_directional_shadow_texture(directional_shadow.cache_depth, directional_shadow.cache_fbo, directional_shadow.size, directional_shadow.use_16_bits);
+	}
+	if (p_clear) {
+		glUseProgram(0);
+		glDepthMask(GL_TRUE);
+		glBindFramebuffer(GL_FRAMEBUFFER, directional_shadow.fbo);
+		RasterizerUtilGLES3::clear_depth(0.0);
+		glClear(GL_DEPTH_BUFFER_BIT);
+	}
 
 	glBindTexture(GL_TEXTURE_2D, 0);
 	glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
@@ -1753,12 +1792,36 @@ void LightStorage::directional_shadow_atlas_set_size(int p_size, bool p_16_bits)
 
 	directional_shadow.size = p_size;
 	directional_shadow.use_16_bits = p_16_bits;
+	directional_shadow.version++;
+	_free_directional_shadow_cache();
 
 	if (directional_shadow.depth != 0) {
 		glDeleteTextures(1, &directional_shadow.depth);
 		directional_shadow.depth = 0;
 		glDeleteFramebuffers(1, &directional_shadow.fbo);
 		directional_shadow.fbo = 0;
+	}
+}
+
+void LightStorage::_free_directional_shadow_cache() {
+	if (directional_shadow.cache_depth != 0) {
+		glDeleteTextures(1, &directional_shadow.cache_depth);
+		directional_shadow.cache_depth = 0;
+		glDeleteFramebuffers(1, &directional_shadow.cache_fbo);
+		directional_shadow.cache_fbo = 0;
+	}
+}
+
+void LightStorage::set_directional_shadow_cache_enabled(bool p_enabled) {
+	if (directional_shadow.cache_enabled == p_enabled) {
+		return;
+	}
+
+	directional_shadow.cache_enabled = p_enabled;
+	directional_shadow.version++;
+
+	if (!p_enabled) {
+		_free_directional_shadow_cache();
 	}
 }
 

@@ -32,6 +32,7 @@
 
 #include "core/math/projection.h"
 #include "core/templates/paged_array.h"
+#include "servers/rendering/directional_shadow_cache.h"
 #include "servers/rendering/renderer_geometry_instance.h"
 #include "servers/rendering/rendering_server_types.h"
 #include "servers/rendering/storage/compositor_storage.h"
@@ -284,6 +285,11 @@ public:
 		RID light;
 		int pass = 0;
 		PagedArray<RenderGeometryInstance *> instances;
+
+		// Only for directional lights which use a shadow cache.
+		DirectionalShadowCache::Step cache_step = DirectionalShadowCache::STEP_DISABLED;
+		DirectionalShadowCache::CellMask cache_restore_cells; // To be copied from the cache to the atlas, unless this is STEP_REUSE.
+		PagedArray<RenderGeometryInstance *> cached_instances; // To be drawn into the cache if this is STEP_UPDATE.
 	};
 
 	struct RenderSDFGIData {

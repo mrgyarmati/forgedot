@@ -24,6 +24,20 @@ PC (Radeon RX 9070 XT, Ryzen 9 5950X, 1920×1080), it added at most 0.12 ms to t
 frame with any renderer, and about 16 MB of video memory. It hasn't been measured on a
 slow PC yet.
 
+- **Cached sun shadows.** With **Directional Shadow > Cache Enabled** on a
+  `DirectionalLight3D`, the shadows of objects that don't move are kept instead of being
+  drawn again in every frame. Moving objects are drawn on top. Nothing has to be marked
+  as static, and it works with a sun that turns slowly. It is off by default, and needs
+  a second shadow map in video memory. Shadows are about 25% less detailed at the same
+  shadow map size.
+
+This was measured with 6,000 objects, 40 of them moving, on a 4-core cloud computer
+without a graphics card, where the processor does all the drawing. While the camera only
+turned, shadows took 77% less time per frame in Forward+ and 92% less in Mobile. While
+the camera also walked and the sun moved as in a 20-minute day, they took about half the
+time in all three renderers. Frames in which the cache is updated took up to 40% longer
+than the slowest frames without it. It hasn't been measured on a graphics card yet.
+
 ### Improved
 
 - **3D navigation in large worlds.** Adding or removing a navigation region compared

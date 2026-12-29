@@ -34,6 +34,7 @@
 #include "servers/rendering/renderer_rd/pipeline_deferred_rd.h"
 #include "servers/rendering/renderer_rd/shaders/effects/blur_raster.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/effects/copy.glsl.gen.h"
+#include "servers/rendering/renderer_rd/shaders/effects/copy_depth.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/effects/copy_to_fb.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/effects/cube_to_dp.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/effects/cube_to_octmap.glsl.gen.h"
@@ -230,6 +231,18 @@ private:
 		PipelineCacheRD pipeline;
 	} cube_to_dp;
 
+	// Copy depth
+
+	struct CopyDepthPushConstant {
+		float rect[4]; // Position and size from 0.0 to 1.0, relative to the region.
+	};
+
+	struct CopyDepth {
+		CopyDepthShaderRD shader;
+		RID shader_version;
+		PipelineCacheRD pipeline;
+	} copy_depth;
+
 	// Copy to Octmap
 
 	struct CopyToOctmapPushConstant {
@@ -387,6 +400,8 @@ public:
 	void set_color_raster(RID p_dest_texture, const Color &p_color, const Rect2i &p_region);
 
 	void copy_cubemap_to_dp(RID p_source_rd_texture, RID p_dst_framebuffer, const Rect2 &p_rect, const Vector2 &p_dst_size, float p_z_near, float p_z_far, bool p_dp_flip);
+	/// Copies parts of a depth texture to the same place in another one with the same size. The rects must be inside of the region.
+	void copy_depth_rects(RID p_source_rd_texture, RID p_dst_framebuffer, const Rect2i &p_region, const LocalVector<Rect2i> &p_rects);
 	void copy_cubemap_to_octmap(RID p_source_rd_texture, RID p_dst_framebuffer, float p_border_size);
 	void octmap_downsample(RID p_source_octmap, RID p_dest_octmap, const Size2i &p_size, float p_border_size);
 	void octmap_downsample_raster(RID p_source_octmap, RID p_dest_framebuffer, const Size2i &p_size, float p_border_size);

@@ -568,6 +568,38 @@ bool DirectionalLight3D::is_blend_splits_enabled() const {
 	return blend_splits;
 }
 
+void DirectionalLight3D::_update_shadow_cache() {
+	RS::get_singleton()->light_directional_set_shadow_cache(light, shadow_cache_enabled, shadow_cache_angle_tolerance, shadow_cache_freeze_materials);
+}
+
+void DirectionalLight3D::set_shadow_cache_enabled(bool p_enabled) {
+	shadow_cache_enabled = p_enabled;
+	_update_shadow_cache();
+	notify_property_list_changed();
+}
+
+bool DirectionalLight3D::is_shadow_cache_enabled() const {
+	return shadow_cache_enabled;
+}
+
+void DirectionalLight3D::set_shadow_cache_angle_tolerance(real_t p_degrees) {
+	shadow_cache_angle_tolerance = MAX(p_degrees, (real_t)0.0);
+	_update_shadow_cache();
+}
+
+real_t DirectionalLight3D::get_shadow_cache_angle_tolerance() const {
+	return shadow_cache_angle_tolerance;
+}
+
+void DirectionalLight3D::set_shadow_cache_freeze_materials(bool p_freeze) {
+	shadow_cache_freeze_materials = p_freeze;
+	_update_shadow_cache();
+}
+
+bool DirectionalLight3D::is_shadow_cache_freezing_materials() const {
+	return shadow_cache_freeze_materials;
+}
+
 void DirectionalLight3D::set_sky_mode(SkyMode p_mode) {
 	sky_mode = p_mode;
 	RS::get_singleton()->light_directional_set_sky_mode(light, RSE::LightDirectionalSkyMode(p_mode));
@@ -588,6 +620,10 @@ void DirectionalLight3D::_validate_property(PropertyInfo &p_property) const {
 			// Splits 3 and 4 are only used with the PSSM 4 Splits shadow mode.
 			p_property.usage = PROPERTY_USAGE_NO_EDITOR;
 		}
+
+		if (!shadow_cache_enabled && (p_property.name == "directional_shadow_cache_angle_tolerance" || p_property.name == "directional_shadow_cache_freeze_materials")) {
+			p_property.usage = PROPERTY_USAGE_NO_EDITOR;
+		}
 	}
 	if (p_property.name == "light_size" || p_property.name == "light_projector") {
 		// Not implemented in DirectionalLight3D (`light_size` is replaced by `light_angular_distance`).
@@ -606,6 +642,15 @@ void DirectionalLight3D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_blend_splits", "enabled"), &DirectionalLight3D::set_blend_splits);
 	ClassDB::bind_method(D_METHOD("is_blend_splits_enabled"), &DirectionalLight3D::is_blend_splits_enabled);
 
+	ClassDB::bind_method(D_METHOD("set_shadow_cache_enabled", "enabled"), &DirectionalLight3D::set_shadow_cache_enabled);
+	ClassDB::bind_method(D_METHOD("is_shadow_cache_enabled"), &DirectionalLight3D::is_shadow_cache_enabled);
+
+	ClassDB::bind_method(D_METHOD("set_shadow_cache_angle_tolerance", "degrees"), &DirectionalLight3D::set_shadow_cache_angle_tolerance);
+	ClassDB::bind_method(D_METHOD("get_shadow_cache_angle_tolerance"), &DirectionalLight3D::get_shadow_cache_angle_tolerance);
+
+	ClassDB::bind_method(D_METHOD("set_shadow_cache_freeze_materials", "freeze"), &DirectionalLight3D::set_shadow_cache_freeze_materials);
+	ClassDB::bind_method(D_METHOD("is_shadow_cache_freezing_materials"), &DirectionalLight3D::is_shadow_cache_freezing_materials);
+
 	ClassDB::bind_method(D_METHOD("set_sky_mode", "mode"), &DirectionalLight3D::set_sky_mode);
 	ClassDB::bind_method(D_METHOD("get_sky_mode"), &DirectionalLight3D::get_sky_mode);
 
@@ -620,6 +665,9 @@ void DirectionalLight3D::_bind_methods() {
 	ADD_PROPERTYI(PropertyInfo(Variant::FLOAT, "directional_shadow_fade_start", PROPERTY_HINT_RANGE, "0,1,0.001"), "set_param", "get_param", PARAM_SHADOW_FADE_START);
 	ADD_PROPERTYI(PropertyInfo(Variant::FLOAT, "directional_shadow_max_distance", PROPERTY_HINT_RANGE, "0,8192,0.1,or_greater,exp"), "set_param", "get_param", PARAM_SHADOW_MAX_DISTANCE);
 	ADD_PROPERTYI(PropertyInfo(Variant::FLOAT, "directional_shadow_pancake_size", PROPERTY_HINT_RANGE, "0,1024,0.1,or_greater,exp"), "set_param", "get_param", PARAM_SHADOW_PANCAKE_SIZE);
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "directional_shadow_cache_enabled"), "set_shadow_cache_enabled", "is_shadow_cache_enabled");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "directional_shadow_cache_angle_tolerance", PROPERTY_HINT_RANGE, "0,1,0.01,or_greater,suffix:\u00B0"), "set_shadow_cache_angle_tolerance", "get_shadow_cache_angle_tolerance");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "directional_shadow_cache_freeze_materials"), "set_shadow_cache_freeze_materials", "is_shadow_cache_freezing_materials");
 
 	BIND_ENUM_CONSTANT(SHADOW_ORTHOGONAL);
 	BIND_ENUM_CONSTANT(SHADOW_PARALLEL_2_SPLITS);

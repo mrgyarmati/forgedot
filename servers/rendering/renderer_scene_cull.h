@@ -215,6 +215,11 @@ public:
 			bounds[4] = p_aabb.position.y + p_aabb.size.y;
 			bounds[5] = p_aabb.position.z + p_aabb.size.z;
 		}
+		_FORCE_INLINE_ void add_to_shadow_cells(const DirectionalShadowCache::WindowProjection &p_projection, DirectionalShadowCache::CellMask &r_cells) const {
+			const Vector3 from(bounds[0], bounds[1], bounds[2]);
+			const Vector3 to(bounds[3], bounds[4], bounds[5]);
+			p_projection.add_aabb((from + to) * 0.5, (to - from) * 0.5, r_cells);
+		}
 		_ALWAYS_INLINE_ bool in_frustum(const Frustum &p_frustum) const {
 			// This is not a full SAT check and the possibility of false positives exist,
 			// but the tradeoff vs performance is still very good.
@@ -488,6 +493,12 @@ public:
 
 		uint64_t version; // changes to this, and changes to base increase version
 
+		// For DirectionalShadowCache, see _instance_mark_shadow_changed().
+		uint64_t shadow_change_id = 0; // Unique for each change of anything that can affect the shadow.
+		uint64_t shadow_static_frame = UINT64_MAX; // From this frame on, the instance is seen as static.
+		uint32_t shadow_static_delay = SHADOW_STATIC_DELAY_MIN;
+		uint64_t shadow_cache_content_ids[DirectionalShadowCache::MAX_CASCADES] = {}; // The last cache contents that this instance was drawn to.
+
 		InstanceBaseData *base_data = nullptr;
 
 		SelfList<InstancePair>::List pairs;
@@ -507,6 +518,9 @@ public:
 				case Dependency::DEPENDENCY_CHANGED_MULTIMESH_VISIBLE_INSTANCES:
 				case Dependency::DEPENDENCY_CHANGED_MATERIAL: {
 					singleton->_instance_queue_update(instance, false, true);
+				} break;
+				case Dependency::DEPENDENCY_CHANGED_GEOMETRY_DATA: {
+					singleton->_instance_mark_shadow_changed(instance);
 				} break;
 				case Dependency::DEPENDENCY_CHANGED_MESH:
 				case Dependency::DEPENDENCY_CHANGED_PARTICLES:
@@ -621,6 +635,15 @@ public:
 
 	mutable SelfList<Instance>::List _instance_update_list;
 	void _instance_queue_update(Instance *p_instance, bool p_update_aabb, bool p_update_dependencies = false) const;
+
+	// Instances are drawn to the cached shadows once they did not change for a number of frames. If they
+	// do change after all, the number is doubled so that objects which move now and then do not cause
+	// updates all the time. It is reset when an instance has been static for long.
+	static constexpr uint32_t SHADOW_STATIC_DELAY_MIN = 2;
+	static constexpr uint32_t SHADOW_STATIC_DELAY_MAX = 256;
+	static constexpr uint32_t SHADOW_STATIC_DELAY_RESET_FRAMES = 1024;
+	mutable uint64_t shadow_change_counter = 0;
+	void _instance_mark_shadow_changed(Instance *p_instance) const;
 
 	struct InstanceGeometryData : public InstanceBaseData {
 		RenderGeometryInstance *geometry_instance = nullptr;
@@ -901,6 +924,14 @@ public:
 			PagedArray<RenderGeometryInstance *> cascade_geometry_instances[RendererSceneRender::MAX_DIRECTIONAL_LIGHT_CASCADES];
 		} directional_shadows[RendererSceneRender::MAX_DIRECTIONAL_LIGHTS];
 
+		// For the light that uses the directional shadow cache. The casters that are not static
+		// are in `directional_shadows`.
+		struct CachedCascade {
+			PagedArray<Instance *> static_instances; // All visible ones in the window.
+			PagedArray<RenderGeometryInstance *> uncached_instances; // Those of them that are not in the cache, but affect visible receivers.
+			DirectionalShadowCache::CasterSummary casters;
+		} cached_cascades[DirectionalShadowCache::MAX_CASCADES];
+
 		PagedArray<RenderGeometryInstance *> sdfgi_region_geometry_instances[SDFGI_MAX_CASCADES * SDFGI_MAX_REGIONS_PER_CASCADE];
 		PagedArray<RID> sdfgi_cascade_lights[SDFGI_MAX_CASCADES];
 
@@ -918,6 +949,12 @@ public:
 				for (int j = 0; j < RendererSceneRender::MAX_DIRECTIONAL_LIGHT_CASCADES; j++) {
 					directional_shadows[i].cascade_geometry_instances[j].clear();
 				}
+			}
+
+			for (CachedCascade &cascade : cached_cascades) {
+				cascade.static_instances.clear();
+				cascade.uncached_instances.clear();
+				cascade.casters = DirectionalShadowCache::CasterSummary();
 			}
 
 			for (int i = 0; i < SDFGI_MAX_CASCADES * SDFGI_MAX_REGIONS_PER_CASCADE; i++) {
@@ -943,6 +980,11 @@ public:
 				for (int j = 0; j < RendererSceneRender::MAX_DIRECTIONAL_LIGHT_CASCADES; j++) {
 					directional_shadows[i].cascade_geometry_instances[j].reset();
 				}
+			}
+
+			for (CachedCascade &cascade : cached_cascades) {
+				cascade.static_instances.reset();
+				cascade.uncached_instances.reset();
 			}
 
 			for (int i = 0; i < SDFGI_MAX_CASCADES * SDFGI_MAX_REGIONS_PER_CASCADE; i++) {
@@ -971,6 +1013,12 @@ public:
 				}
 			}
 
+			for (int i = 0; i < DirectionalShadowCache::MAX_CASCADES; i++) {
+				cached_cascades[i].static_instances.merge_unordered(p_cull_result.cached_cascades[i].static_instances);
+				cached_cascades[i].uncached_instances.merge_unordered(p_cull_result.cached_cascades[i].uncached_instances);
+				cached_cascades[i].casters.append(p_cull_result.cached_cascades[i].casters);
+			}
+
 			for (int i = 0; i < SDFGI_MAX_CASCADES * SDFGI_MAX_REGIONS_PER_CASCADE; i++) {
 				sdfgi_region_geometry_instances[i].merge_unordered(p_cull_result.sdfgi_region_geometry_instances[i]);
 			}
@@ -996,6 +1044,11 @@ public:
 				}
 			}
 
+			for (CachedCascade &cascade : cached_cascades) {
+				cascade.static_instances.set_page_pool(p_instance_pool);
+				cascade.uncached_instances.set_page_pool(p_geometry_instance_pool);
+			}
+
 			for (int i = 0; i < SDFGI_MAX_CASCADES * SDFGI_MAX_REGIONS_PER_CASCADE; i++) {
 				sdfgi_region_geometry_instances[i].set_page_pool(p_geometry_instance_pool);
 			}
@@ -1011,6 +1064,9 @@ public:
 
 	RendererSceneRender::RenderShadowData render_shadow_data[MAX_UPDATE_SHADOWS];
 	uint32_t max_shadows_used = 0;
+
+	DirectionalShadowCache directional_shadow_cache;
+	uint64_t directional_shadow_cache_atlas_version = 0;
 
 	RendererSceneRender::RenderSDFGIData render_sdfgi_data[SDFGI_MAX_CASCADES * SDFGI_MAX_REGIONS_PER_CASCADE];
 	RendererSceneRender::RenderSDFGIUpdateData sdfgi_update_data;
@@ -1083,6 +1139,8 @@ public:
 	void _unpair_instance(Instance *p_instance);
 
 	void _light_instance_setup_directional_shadow(int p_shadow_index, Instance *p_instance, const Transform3D p_cam_transform, const Projection &p_cam_projection, bool p_cam_orthogonal, bool p_cam_vaspect);
+	void _light_instance_setup_directional_shadow_cache(int p_shadow_index, Instance *p_instance, const Transform3D &p_cam_transform, float p_screen_mesh_lod_threshold);
+	void _finish_directional_shadow_cache_cascade(int p_cascade, RendererSceneRender::RenderShadowData &r_shadow_data);
 
 	_FORCE_INLINE_ bool _light_instance_update_shadow(Instance *p_instance, const Transform3D p_cam_transform, const Projection &p_cam_projection, bool p_cam_orthogonal, bool p_cam_vaspect, RID p_shadow_atlas, Scenario *p_scenario, float p_screen_mesh_lod_threshold, uint32_t p_visible_layers = 0xFFFFFF);
 
@@ -1105,12 +1163,26 @@ public:
 				real_t range_begin;
 				Vector2 uv_scale;
 
+				real_t receiver_radius; // Distance from the camera to the farthest point that uses this cascade.
+
 			} cascades[RendererSceneRender::MAX_DIRECTIONAL_LIGHT_CASCADES]; //max 4 cascades
 			uint32_t cascade_count;
 
 		} shadows[RendererSceneRender::MAX_DIRECTIONAL_LIGHTS];
 
 		uint32_t shadow_count;
+
+		struct ShadowCache {
+			int32_t shadow_index = -1; // The entry in `shadows` that uses the cache, or -1.
+			bool freeze_materials = false;
+			struct Cascade {
+				bool enabled = false; // If not, the cascade is drawn without the cache in this frame.
+				bool update_required = false;
+				uint64_t content_id = 0;
+				Frustum caster_frustum;
+				DirectionalShadowCache::WindowProjection projection;
+			} cascades[DirectionalShadowCache::MAX_CASCADES];
+		} shadow_cache;
 
 		struct SDFGI {
 			//have arrays here because SDFGI functions expects this, plus regions can have areas
@@ -1156,6 +1228,7 @@ public:
 	void _scene_cull_threaded(uint32_t p_thread, CullData *cull_data);
 	void _scene_cull(CullData &cull_data, InstanceCullResult &cull_result, uint64_t p_from, uint64_t p_to);
 	static void _scene_particles_set_view_axis(RID p_particles, const Vector3 &p_axis, const Vector3 &p_up_axis);
+	_FORCE_INLINE_ bool _instance_has_static_shadow(const InstanceData &p_instance_data, bool p_freeze_materials, uint64_t p_frame) const;
 	_FORCE_INLINE_ bool _visibility_parent_check(const CullData &p_cull_data, const InstanceData &p_instance_data);
 
 	bool _render_reflection_probe_step(Instance *p_instance, int p_step);

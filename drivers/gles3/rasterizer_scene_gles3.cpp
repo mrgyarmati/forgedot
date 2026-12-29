@@ -2205,6 +2205,9 @@ void RasterizerSceneGLES3::_render_shadows(const RenderDataGLES3 *p_render_data,
 	LocalVector<int> shadows;
 	LocalVector<int> directional_shadows;
 
+	// If a directional light uses the shadow cache, the atlas keeps contents of the last frame.
+	bool uses_directional_shadow_cache = false;
+
 	float lod_distance_multiplier = p_render_data->cam_projection.get_lod_multiplier();
 
 	// Put lights into buckets for omni (cube shadows), directional, spot, and area.
@@ -2215,6 +2218,7 @@ void RasterizerSceneGLES3::_render_shadows(const RenderDataGLES3 *p_render_data,
 
 			if (light_storage->light_get_type(base) == RSE::LIGHT_DIRECTIONAL) {
 				directional_shadows.push_back(i);
+				uses_directional_shadow_cache = uses_directional_shadow_cache || p_render_data->render_shadows[i].cache_step != DirectionalShadowCache::STEP_DISABLED;
 			} else if (light_storage->light_get_type(base) == RSE::LIGHT_OMNI && light_storage->light_omni_get_shadow_mode(base) == RSE::LIGHT_OMNI_SHADOW_CUBE) {
 				cube_shadows.push_back(i);
 			} else {
@@ -2222,7 +2226,7 @@ void RasterizerSceneGLES3::_render_shadows(const RenderDataGLES3 *p_render_data,
 			}
 		}
 		if (directional_shadows.size()) {
-			light_storage->update_directional_shadow_atlas();
+			light_storage->update_directional_shadow_atlas(!uses_directional_shadow_cache);
 		}
 	}
 
@@ -2237,7 +2241,7 @@ void RasterizerSceneGLES3::_render_shadows(const RenderDataGLES3 *p_render_data,
 		}
 		// Render directional shadows.
 		for (uint32_t i = 0; i < directional_shadows.size(); i++) {
-			_render_shadow_pass(p_render_data->render_shadows[directional_shadows[i]].light, p_render_data->shadow_atlas, p_render_data->render_shadows[directional_shadows[i]].pass, p_render_data->render_shadows[directional_shadows[i]].instances, lod_distance_multiplier, p_render_data->screen_mesh_lod_threshold, p_render_data->render_info, p_viewport_size, p_render_data->cam_transform);
+			_render_shadow_pass(p_render_data->render_shadows[directional_shadows[i]].light, p_render_data->shadow_atlas, p_render_data->render_shadows[directional_shadows[i]].pass, p_render_data->render_shadows[directional_shadows[i]].instances, lod_distance_multiplier, p_render_data->screen_mesh_lod_threshold, p_render_data->render_info, p_viewport_size, p_render_data->cam_transform, uses_directional_shadow_cache, &p_render_data->render_shadows[directional_shadows[i]]);
 		}
 		// Render positional shadows (Spotlight, Arealight, and Omnilight with dual-paraboloid).
 		for (uint32_t i = 0; i < shadows.size(); i++) {
@@ -2246,7 +2250,7 @@ void RasterizerSceneGLES3::_render_shadows(const RenderDataGLES3 *p_render_data,
 	}
 }
 
-void RasterizerSceneGLES3::_render_shadow_pass(RID p_light, RID p_shadow_atlas, int p_pass, const PagedArray<RenderGeometryInstance *> &p_instances, float p_lod_distance_multiplier, float p_screen_mesh_lod_threshold, RenderingServerTypes::RenderInfo *p_render_info, const Size2i &p_viewport_size, const Transform3D &p_main_cam_transform) {
+void RasterizerSceneGLES3::_render_shadow_pass(RID p_light, RID p_shadow_atlas, int p_pass, const PagedArray<RenderGeometryInstance *> &p_instances, float p_lod_distance_multiplier, float p_screen_mesh_lod_threshold, RenderingServerTypes::RenderInfo *p_render_info, const Size2i &p_viewport_size, const Transform3D &p_main_cam_transform, bool p_clear_directional, const RenderShadowData *p_directional_cache_data, bool p_render_to_directional_cache) {
 	GLES3::LightStorage *light_storage = GLES3::LightStorage::get_singleton();
 
 	ERR_FAIL_COND(!light_storage->owns_light_instance(p_light));
@@ -2311,6 +2315,37 @@ void RasterizerSceneGLES3::_render_shadow_pass(RID p_light, RID p_shadow_atlas, 
 
 		float bias_scale = light_storage->light_instance_get_shadow_bias_scale(p_light, p_pass);
 		shadow_bias = light_storage->light_get_param(base, RSE::LIGHT_PARAM_SHADOW_BIAS) / 100.0 * bias_scale;
+
+		if (p_render_to_directional_cache) {
+			shadow_fb = light_storage->directional_shadow_cache_get_fb();
+			needs_clear = true;
+		} else if (p_directional_cache_data && p_directional_cache_data->cache_step != DirectionalShadowCache::STEP_DISABLED) {
+			if (p_directional_cache_data->cache_step == DirectionalShadowCache::STEP_REUSE) {
+				return;
+			}
+			if (p_directional_cache_data->cache_step == DirectionalShadowCache::STEP_UPDATE) {
+				// Render static objects to the cache.
+				_render_shadow_pass(p_light, p_shadow_atlas, p_pass, p_directional_cache_data->cached_instances, p_lod_distance_multiplier, p_screen_mesh_lod_threshold, p_render_info, p_viewport_size, p_main_cam_transform, true, nullptr, true);
+			}
+
+			LocalVector<Rect2i> restore_rects;
+			p_directional_cache_data->cache_restore_cells.get_rects(atlas_rect.size, false, restore_rects);
+			glDisable(GL_SCISSOR_TEST);
+			glBindFramebuffer(GL_READ_FRAMEBUFFER, light_storage->directional_shadow_cache_get_fb());
+			glBindFramebuffer(GL_DRAW_FRAMEBUFFER, shadow_fb);
+			for (const Rect2i &rect : restore_rects) {
+				const Point2i from = atlas_rect.position + rect.position;
+				const Point2i to = from + rect.size;
+				glBlitFramebuffer(from.x, from.y, to.x, to.y, from.x, from.y, to.x, to.y, GL_DEPTH_BUFFER_BIT, GL_NEAREST);
+			}
+			glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
+
+			if (p_instances.size() == 0) {
+				return;
+			}
+		} else {
+			needs_clear = p_clear_directional;
+		}
 
 	} else {
 		// Set from shadow atlas.
@@ -2412,7 +2447,15 @@ void RasterizerSceneGLES3::_render_shadow_pass(RID p_light, RID p_shadow_atlas, 
 	glDrawBuffers(0, nullptr);
 	RasterizerUtilGLES3::clear_depth(0.0);
 	if (needs_clear) {
-		glClear(GL_DEPTH_BUFFER_BIT);
+		if (light_storage->light_get_type(base) == RSE::LIGHT_DIRECTIONAL) {
+			// The other parts of the atlas are still in use.
+			glEnable(GL_SCISSOR_TEST);
+			glScissor(atlas_rect.position.x, atlas_rect.position.y, atlas_rect.size.x, atlas_rect.size.y);
+			glClear(GL_DEPTH_BUFFER_BIT);
+			glDisable(GL_SCISSOR_TEST);
+		} else {
+			glClear(GL_DEPTH_BUFFER_BIT);
+		}
 	}
 
 	uint64_t spec_constant_base_flags = SceneShaderGLES3::DISABLE_LIGHTMAP |

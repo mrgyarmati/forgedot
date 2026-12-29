@@ -2146,6 +2146,16 @@
 				If [code]true[/code], this directional light will blend between shadow map splits resulting in a smoother transition between them. Equivalent to [member DirectionalLight3D.directional_shadow_blend_splits].
 			</description>
 		</method>
+		<method name="light_directional_set_shadow_cache">
+			<return type="void" />
+			<param index="0" name="light" type="RID" />
+			<param index="1" name="enabled" type="bool" />
+			<param index="2" name="angle_tolerance" type="float" default="0.1" />
+			<param index="3" name="freeze_materials" type="bool" default="false" />
+			<description>
+				If [param enabled] is [code]true[/code], the shadows that static objects cast from this directional light are cached. [param angle_tolerance] is in degrees. Equivalent to [member DirectionalLight3D.directional_shadow_cache_enabled], [member DirectionalLight3D.directional_shadow_cache_angle_tolerance] and [member DirectionalLight3D.directional_shadow_cache_freeze_materials].
+			</description>
+		</method>
 		<method name="light_directional_set_shadow_mode">
 			<return type="void" />
 			<param index="0" name="light" type="RID" />

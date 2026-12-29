@@ -1,0 +1,367 @@
+/**************************************************************************/
+/*  test_directional_shadow_cache.cpp                                     */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#include "tests/test_macros.h"
+
+TEST_FORCE_LINK(test_directional_shadow_cache)
+
+#include "servers/rendering/directional_shadow_cache.h"
+
+namespace TestDirectionalShadowCache {
+
+static const RID viewport_a = RID::from_uint64(1);
+static const RID viewport_b = RID::from_uint64(2);
+static const RID light_a = RID::from_uint64(3);
+static const RID light_b = RID::from_uint64(4);
+
+static DirectionalShadowCache::WindowRequest make_request(const Vector3 &p_camera = Vector3(), real_t p_light_degrees = 45.0) {
+	DirectionalShadowCache::WindowRequest request;
+	request.camera_position = p_camera;
+	request.light_basis = Basis(Vector3(1, 0, 0), -Math::deg_to_rad(p_light_degrees));
+	request.receiver_radius = 100.0;
+	request.pancake_size = 20.0;
+	request.texture_size = 1024.0;
+	request.angle_tolerance = 0.1;
+	return request;
+}
+
+static DirectionalShadowCache::CasterSummary make_casters(uint32_t p_cached, uint32_t p_static = 0, uint32_t p_drawn = 0) {
+	DirectionalShadowCache::CasterSummary casters;
+	for (uint32_t i = 0; i < p_cached; i++) {
+		casters.cached_signature += DirectionalShadowCache::hash_change_id(i);
+	}
+	casters.cached_count = p_cached;
+	casters.static_count = MAX(p_cached, p_static);
+	for (uint32_t i = 0; i < p_drawn; i++) {
+		casters.drawn_cells.add_rect(0.5, 0.5, 0.51, 0.51);
+	}
+	return casters;
+}
+
+/// Runs one frame with a single cascade, like RendererSceneCull does.
+static DirectionalShadowCache::Step run_frame(DirectionalShadowCache &r_cache, uint64_t p_frame, const DirectionalShadowCache::WindowRequest &p_request, const DirectionalShadowCache::CasterSummary &p_casters) {
+	r_cache.prepare_cascade(0, p_request, p_frame);
+	const DirectionalShadowCache::Step step = r_cache.finish_cascade(0, p_casters, p_frame);
+	if (step == DirectionalShadowCache::STEP_UPDATE) {
+		r_cache.set_contents(0, p_casters.cached_signature, p_casters.cached_count);
+	}
+	return step;
+}
+
+TEST_CASE("[DirectionalShadowCache] Static scenes are drawn once") {
+	DirectionalShadowCache cache;
+	const DirectionalShadowCache::CasterSummary casters = make_casters(10);
+
+	CHECK(run_frame(cache, 1, make_request(), casters) == DirectionalShadowCache::STEP_UPDATE);
+	for (uint64_t frame = 2; frame < 500; frame++) {
+		CHECK(run_frame(cache, frame, make_request(), casters) == DirectionalShadowCache::STEP_REUSE);
+	}
+}
+
+TEST_CASE("[DirectionalShadowCache] Other casters are drawn on top of the cache") {
+	DirectionalShadowCache cache;
+	run_frame(cache, 1, make_request(), make_casters(10));
+	run_frame(cache, 2, make_request(), make_casters(10));
+
+	CHECK(run_frame(cache, 3, make_request(), make_casters(10, 10, 1)) == DirectionalShadowCache::STEP_COMPOSE);
+	CHECK(run_frame(cache, 4, make_request(), make_casters(10, 10, 1)) == DirectionalShadowCache::STEP_COMPOSE);
+	CHECK_MESSAGE(run_frame(cache, 5, make_request(), make_casters(10)) == DirectionalShadowCache::STEP_COMPOSE, "The last moving shadow has to be removed.");
+	CHECK(run_frame(cache, 6, make_request(), make_casters(10)) == DirectionalShadowCache::STEP_REUSE);
+
+	cache.atlas_overwritten();
+	CHECK(run_frame(cache, 7, make_request(), make_casters(10)) == DirectionalShadowCache::STEP_COMPOSE);
+	CHECK(run_frame(cache, 8, make_request(), make_casters(10)) == DirectionalShadowCache::STEP_REUSE);
+
+	cache.invalidate();
+	CHECK(run_frame(cache, 9, make_request(), make_casters(10)) == DirectionalShadowCache::STEP_UPDATE);
+}
+
+TEST_CASE("[DirectionalShadowCache] Changes of cached casters cause an update at once") {
+	DirectionalShadowCache cache;
+	run_frame(cache, 1, make_request(), make_casters(10));
+	run_frame(cache, 2, make_request(), make_casters(10));
+
+	SUBCASE("Removed or moved") {
+		CHECK(run_frame(cache, 3, make_request(), make_casters(9)) == DirectionalShadowCache::STEP_UPDATE);
+	}
+
+	SUBCASE("Replaced by another one") {
+		DirectionalShadowCache::CasterSummary casters = make_casters(10);
+		casters.cached_signature += 1;
+		CHECK(run_frame(cache, 3, make_request(), casters) == DirectionalShadowCache::STEP_UPDATE);
+	}
+
+	SUBCASE("Changed settings") {
+		DirectionalShadowCache::WindowRequest request = make_request();
+		request.settings_hash = 1;
+		CHECK(run_frame(cache, 3, request, make_casters(10)) == DirectionalShadowCache::STEP_UPDATE);
+	}
+}
+
+TEST_CASE("[DirectionalShadowCache] Additional static casters are added later") {
+	DirectionalShadowCache cache;
+	run_frame(cache, 1, make_request(), make_casters(100));
+
+	SUBCASE("Few of them wait") {
+		uint64_t frame = 2;
+		while (run_frame(cache, frame, make_request(), make_casters(100, 101, 1)) == DirectionalShadowCache::STEP_COMPOSE) {
+			frame++;
+			REQUIRE(frame < 1000);
+		}
+		CHECK(frame > 30);
+	}
+
+	SUBCASE("Many of them do not") {
+		CHECK(run_frame(cache, 2, make_request(), make_casters(100, 200, 100)) == DirectionalShadowCache::STEP_UPDATE);
+	}
+
+	SUBCASE("Casters that left their visibility range") {
+		DirectionalShadowCache::CasterSummary casters = make_casters(100);
+		casters.static_count = 99;
+		casters.hidden_count = 1;
+		CHECK(run_frame(cache, 2, make_request(), casters) == DirectionalShadowCache::STEP_REUSE);
+		CHECK(run_frame(cache, 200, make_request(), casters) == DirectionalShadowCache::STEP_UPDATE);
+	}
+}
+
+TEST_CASE("[DirectionalShadowCache] The window always covers the receivers") {
+	DirectionalShadowCache cache;
+	const DirectionalShadowCache::CasterSummary casters = make_casters(10);
+	int updates = 0;
+
+	for (uint64_t frame = 1; frame < 1000; frame++) {
+		const Vector3 camera(frame * 0.2, Math::sin(frame * 0.05) * 4.0, frame * -0.13);
+		const DirectionalShadowCache::WindowRequest request = make_request(camera);
+		if (run_frame(cache, frame, request, casters) == DirectionalShadowCache::STEP_UPDATE) {
+			updates++;
+		}
+
+		const DirectionalShadowCache::Cascade &cascade = cache.get_cascade(0);
+		const Transform3D to_light = cascade.get_transform().affine_inverse();
+		const Projection projection = cascade.get_projection();
+		Plane planes[6];
+		cascade.get_caster_planes(planes);
+
+		const Vector3 directions[6] = { Vector3(1, 0, 0), Vector3(-1, 0, 0), Vector3(0, 1, 0), Vector3(0, -1, 0), Vector3(0, 0, 1), Vector3(0, 0, -1) };
+		for (const Vector3 &direction : directions) {
+			const Vector3 receiver = camera + cascade.basis.xform(direction) * request.receiver_radius;
+			const Vector3 clip = projection.xform(to_light.xform(receiver));
+			CHECK(Math::abs(clip.x) <= 1.0);
+			CHECK(Math::abs(clip.y) <= 1.0);
+			CHECK(Math::abs(clip.z) <= 1.0);
+			for (const Plane &plane : planes) {
+				CHECK_FALSE(plane.is_point_over(receiver));
+			}
+		}
+	}
+
+	CHECK_MESSAGE(updates < 60, "Movement of the camera must not cause an update in every frame.");
+}
+
+TEST_CASE("[DirectionalShadowCache] Texels stay in place when the window moves") {
+	DirectionalShadowCache cache;
+	cache.prepare_cascade(0, make_request(), 1);
+	const DirectionalShadowCache::Cascade first = cache.get_cascade(0);
+	cache.prepare_cascade(0, make_request(Vector3(33.3, 5.5, -71.7)), 2);
+	const DirectionalShadowCache::Cascade second = cache.get_cascade(0);
+
+	REQUIRE(first.center != second.center);
+	CHECK(first.get_texel_size() == doctest::Approx(second.get_texel_size()));
+	for (int axis = 0; axis < 2; axis++) {
+		const real_t texels = first.basis.get_column(axis).dot(second.center - first.center) / first.get_texel_size();
+		CHECK(Math::abs(texels - Math::round(texels)) < 0.01);
+	}
+}
+
+TEST_CASE("[DirectionalShadowCache] Rotation of the light") {
+	DirectionalShadowCache cache;
+	const DirectionalShadowCache::CasterSummary casters = make_casters(10);
+	run_frame(cache, 1, make_request(Vector3(), 45.0), casters);
+	run_frame(cache, 2, make_request(Vector3(), 45.0), casters);
+
+	CHECK(run_frame(cache, 3, make_request(Vector3(), 45.05), casters) == DirectionalShadowCache::STEP_REUSE);
+	CHECK(cache.get_cascade(0).basis.is_equal_approx(make_request(Vector3(), 45.0).light_basis));
+	CHECK(run_frame(cache, 4, make_request(Vector3(), 45.2), casters) == DirectionalShadowCache::STEP_UPDATE);
+	CHECK(cache.get_cascade(0).basis.is_equal_approx(make_request(Vector3(), 45.2).light_basis));
+	CHECK(run_frame(cache, 50, make_request(Vector3(), 225.2), casters) == DirectionalShadowCache::STEP_UPDATE);
+}
+
+TEST_CASE("[DirectionalShadowCache] The cache is not used if everything changes all the time") {
+	DirectionalShadowCache cache;
+	int updates = 0;
+	int bypassed = 0;
+	for (uint64_t frame = 1; frame <= 300; frame++) {
+		const DirectionalShadowCache::Step step = run_frame(cache, frame, make_request(Vector3(), 20.0 + frame * 0.2), make_casters(10));
+		updates += step == DirectionalShadowCache::STEP_UPDATE;
+		bypassed += step == DirectionalShadowCache::STEP_DISABLED;
+	}
+	CHECK(updates + bypassed == 300);
+	CHECK(updates < 60);
+
+	// It is used again once this ends.
+	uint64_t frame = 301;
+	while (run_frame(cache, frame, make_request(), make_casters(10)) != DirectionalShadowCache::STEP_REUSE) {
+		frame++;
+		REQUIRE(frame < 500);
+	}
+}
+
+TEST_CASE("[DirectionalShadowCache] Updates of several cascades are spread") {
+	DirectionalShadowCache cache;
+	int max_updates = 0;
+	for (uint64_t frame = 1; frame < 400; frame++) {
+		int updates = 0;
+		for (int i = 0; i < DirectionalShadowCache::MAX_CASCADES; i++) {
+			// Turns by less than the difference between the early and the latest update in four frames.
+			cache.prepare_cascade(i, make_request(Vector3(), 20.0 + frame * 0.005), frame);
+			if (cache.finish_cascade(i, make_casters(10), frame) == DirectionalShadowCache::STEP_UPDATE) {
+				const DirectionalShadowCache::CasterSummary casters = make_casters(10);
+				cache.set_contents(i, casters.cached_signature, casters.cached_count);
+				updates++;
+			}
+		}
+		if (frame > 1) {
+			max_updates = MAX(max_updates, updates);
+		}
+	}
+	CHECK(max_updates == 1);
+}
+
+TEST_CASE("[DirectionalShadowCache] Only changed cells are restored") {
+	DirectionalShadowCache cache;
+	run_frame(cache, 1, make_request(), make_casters(10));
+	CHECK(cache.get_cascade(0).restore_cells.rows[0] == UINT32_MAX);
+
+	DirectionalShadowCache::CasterSummary casters = make_casters(10);
+	casters.drawn_cells.add_rect(0.1, 0.1, 0.2, 0.2);
+	CHECK(run_frame(cache, 2, make_request(), casters) == DirectionalShadowCache::STEP_COMPOSE);
+	CHECK_MESSAGE(cache.get_cascade(0).restore_cells.is_empty(), "Nothing has been drawn on top so far.");
+
+	CHECK(run_frame(cache, 3, make_request(), make_casters(10)) == DirectionalShadowCache::STEP_COMPOSE);
+	for (int i = 0; i < DirectionalShadowCache::CellMask::SIZE; i++) {
+		CHECK(cache.get_cascade(0).restore_cells.rows[i] == casters.drawn_cells.rows[i]);
+	}
+	CHECK(run_frame(cache, 4, make_request(), make_casters(10)) == DirectionalShadowCache::STEP_REUSE);
+}
+
+TEST_CASE("[DirectionalShadowCache] Cells") {
+	DirectionalShadowCache::CellMask cells;
+	LocalVector<Rect2i> rects;
+	CHECK(cells.is_empty());
+
+	SUBCASE("Rectangles cover exactly the cells") {
+		cells.add_rect(0.0, 0.0, 0.05, 0.05);
+		cells.add_rect(0.5, 0.25, 0.6, 0.4);
+		cells.add_rect(0.55, 0.3, 0.8, 0.31);
+		cells.add_rect(0.95, 0.95, 5.0, 5.0);
+
+		for (int flip = 0; flip < 2; flip++) {
+			// Not a multiple of the number of cells, and not square.
+			const Size2i size(100, 333);
+			cells.get_rects(size, flip, rects);
+			LocalVector<int> covered;
+			covered.resize_initialized(size.x * size.y);
+			for (const Rect2i &rect : rects) {
+				REQUIRE(Rect2i(Point2i(), size).encloses(rect));
+				for (int y = rect.position.y; y < rect.get_end().y; y++) {
+					for (int x = rect.position.x; x < rect.get_end().x; x++) {
+						covered[y * size.x + x]++;
+					}
+				}
+			}
+			int wrong = 0;
+			for (int y = 0; y < DirectionalShadowCache::CellMask::SIZE; y++) {
+				for (int x = 0; x < DirectionalShadowCache::CellMask::SIZE; x++) {
+					const int row = flip ? DirectionalShadowCache::CellMask::SIZE - 1 - y : y;
+					const int expected = (cells.rows[row] >> x) & 1;
+					for (int py = y * size.y / 32; py < (y + 1) * size.y / 32; py++) {
+						for (int px = x * size.x / 32; px < (x + 1) * size.x / 32; px++) {
+							wrong += covered[py * size.x + px] != expected;
+						}
+					}
+				}
+			}
+			CHECK(wrong == 0);
+		}
+	}
+
+	SUBCASE("Outside of the window and huge") {
+		cells.add_rect(1.5, 0.5, 1.6, 0.6);
+		cells.add_rect(-1e20, -1e20, -1e10, -1e10);
+		CHECK(cells.is_empty());
+		cells.add_rect(-1e30, -1e30, 1e30, 1e30);
+		cells.get_rects(Size2i(64, 64), false, rects);
+		REQUIRE(rects.size() == 1);
+		CHECK(rects[0] == Rect2i(0, 0, 64, 64));
+	}
+
+	SUBCASE("Many pieces are copied at once") {
+		for (int i = 0; i < DirectionalShadowCache::CellMask::SIZE; i++) {
+			cells.rows[i] = i % 2 ? 0x11111111 : 0x44444444;
+		}
+		cells.get_rects(Size2i(64, 64), false, rects);
+		REQUIRE(rects.size() == 1);
+		CHECK(rects[0] == Rect2i(0, 0, 64, 64));
+	}
+
+	SUBCASE("Casters are found at their place in the shadow map") {
+		DirectionalShadowCache cache;
+		cache.prepare_cascade(0, make_request(Vector3(10, 20, 30)), 1);
+		const DirectionalShadowCache::Cascade &cascade = cache.get_cascade(0);
+		const Vector3 caster(40, 25, -10);
+		DirectionalShadowCache::get_window_projection(cascade).add_aabb(caster, Vector3(0.1, 0.1, 0.1), cells);
+
+		const Vector3 clip = cascade.get_projection().xform(cascade.get_transform().affine_inverse().xform(caster));
+		const int x = (clip.x * 0.5 + 0.5) * 32;
+		const int y = (clip.y * 0.5 + 0.5) * 32;
+		CHECK(((cells.rows[y] >> x) & 1) == 1);
+		CHECK(cells.rows[(y + 8) % 32] == 0);
+	}
+}
+
+TEST_CASE("[DirectionalShadowCache] Ownership") {
+	DirectionalShadowCache cache;
+
+	CHECK(cache.acquire(viewport_a, 100, light_a, 1));
+	CHECK_FALSE_MESSAGE(cache.acquire(viewport_a, 100, light_b, 1), "A second light in the same viewport has to wait.");
+	CHECK_FALSE_MESSAGE(cache.acquire(viewport_b, 100, light_a, 1), "A viewport of the same size has to wait.");
+	CHECK_MESSAGE(cache.acquire(viewport_b, 200, light_a, 1), "A larger viewport takes over.");
+	CHECK_FALSE(cache.acquire(viewport_a, 100, light_a, 2));
+	CHECK(cache.acquire(viewport_b, 200, light_a, 2));
+
+	CHECK_MESSAGE(cache.acquire(viewport_a, 100, light_a, 4), "The owner was not drawn in the last frame.");
+	CHECK_FALSE(cache.release_if_unused(10));
+	CHECK(cache.is_active());
+	CHECK(cache.release_if_unused(1000));
+	CHECK_FALSE(cache.is_active());
+	CHECK_FALSE(cache.release_if_unused(1001));
+}
+
+} // namespace TestDirectionalShadowCache
