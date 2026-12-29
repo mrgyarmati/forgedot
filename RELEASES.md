@@ -35,12 +35,21 @@ slow PC yet.
   a second shadow map in video memory. Shadows are about 25% less detailed at the same
   shadow map size.
 
-This was measured with 6,000 objects, 40 of them moving, on a 4-core cloud computer
-without a graphics card, where the processor does all the drawing. While the camera only
-turned, shadows took 77% less time per frame in Forward+ and 92% less in Mobile. While
-the camera also walked and the sun moved as in a 20-minute day, they took about half the
-time in all three renderers. Frames in which the cache is updated took up to 40% longer
-than the slowest frames without it. It hasn't been measured on a graphics card yet.
+On a fast PC (Radeon RX 9070 XT, Ryzen 9 5950X, 1920×1080), the average frame took 30 to
+44% less time with the cache, while the camera walked and turned and the sun moved as in
+a 20-minute day:
+
+| Renderer | 6,000 objects | 20,000 objects |
+| --- | --- | --- |
+| Forward+ (Vulkan) | 1.62 → 1.13 ms | 3.04 → 1.79 ms |
+| Forward+ (Direct3D 12) | 1.50 → 1.03 ms | 2.86 → 1.62 ms |
+| Mobile (Vulkan) | 2.02 → 1.36 ms | 5.27 → 3.03 ms |
+| Compatibility (OpenGL) | 3.10 → 1.99 ms | 7.75 → 5.43 ms |
+
+Frames that update the cache cost more. With 20,000 objects, the slowest 1% of frames
+took longer with the cache than without: at least 4.8 instead of 4.4 ms with Vulkan, and
+10.0 instead of 7.2 ms in Mobile. While the camera only turned, they were faster with the
+cache, too. It used 33 MB more video memory with a shadow map size of 4096.
 
 ### Improved
 
