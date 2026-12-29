@@ -19,8 +19,10 @@ are explained at the end.
 
 In a hilly 8×8 km test world of 1,024 cells with up to 600 trees each, baking took
 about 55 seconds on a 4-core cloud computer and made 45 MB of files. With a view of
-8 km, the far view added about 60 draw calls and at most 280,000 triangles per frame.
-Frame times on a graphics card have not been measured yet.
+8 km, the far view added about 75 draw calls and 280,000 triangles per frame. On a fast
+PC (Radeon RX 9070 XT, Ryzen 9 5950X, 1920×1080), it added at most 0.12 ms to the average
+frame with any renderer, and about 16 MB of video memory. It hasn't been measured on a
+slow PC yet.
 
 ### Improved
 
