@@ -6,6 +6,8 @@
 
 layout(push_constant, std430) uniform Params {
 	vec4 rect; // Position and size.
+	ivec2 source_offset;
+	ivec2 pad;
 }
 params;
 
@@ -21,9 +23,15 @@ void main() {
 
 #VERSION_DEFINES
 
+layout(push_constant, std430) uniform Params {
+	vec4 rect;
+	ivec2 source_offset; // Added to the position in the destination.
+	ivec2 pad;
+}
+params;
+
 layout(set = 0, binding = 0) uniform sampler2D source_depth;
 
 void main() {
-	// The source and the destination have the same layout.
-	gl_FragDepth = texelFetch(source_depth, ivec2(gl_FragCoord.xy), 0).r;
+	gl_FragDepth = texelFetch(source_depth, ivec2(gl_FragCoord.xy) + params.source_offset, 0).r;
 }

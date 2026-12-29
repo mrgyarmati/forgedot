@@ -2866,6 +2866,35 @@ void LightStorage::_free_directional_shadow_cache() {
 		directional_shadow.cache_depth = RID();
 		directional_shadow.cache_fb = RID();
 	}
+	_free_directional_shadow_refresh();
+}
+
+void LightStorage::_free_directional_shadow_refresh() {
+	if (directional_shadow.refresh_depth.is_valid()) {
+		RD::get_singleton()->free_rid(directional_shadow.refresh_depth); // Frees the framebuffer too.
+		directional_shadow.refresh_depth = RID();
+		directional_shadow.refresh_fb = RID();
+	}
+}
+
+RID LightStorage::directional_shadow_refresh_get_fb(const Size2i &p_size) {
+	if (directional_shadow.refresh_size != p_size) {
+		_free_directional_shadow_refresh();
+		directional_shadow.refresh_size = p_size;
+	}
+	if (directional_shadow.refresh_depth.is_null()) {
+		RD::TextureFormat tf;
+		tf.format = get_shadow_atlas_depth_format(directional_shadow.use_16_bits);
+		tf.width = p_size.x;
+		tf.height = p_size.y;
+		tf.usage_bits = get_shadow_atlas_depth_usage_bits();
+		directional_shadow.refresh_depth = RD::get_singleton()->texture_create(tf, RD::TextureView());
+		RD::get_singleton()->set_resource_name(directional_shadow.refresh_depth, "Directional Shadow Cache Refresh");
+		Vector<RID> fb_tex;
+		fb_tex.push_back(directional_shadow.refresh_depth);
+		directional_shadow.refresh_fb = RD::get_singleton()->framebuffer_create(fb_tex);
+	}
+	return directional_shadow.refresh_fb;
 }
 
 void LightStorage::set_directional_shadow_cache_enabled(bool p_enabled) {

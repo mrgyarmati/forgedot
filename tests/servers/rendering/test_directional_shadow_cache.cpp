@@ -32,6 +32,8 @@
 
 TEST_FORCE_LINK(test_directional_shadow_cache)
 
+#include "core/math/random_pcg.h"
+#include "core/templates/hash_map.h"
 #include "servers/rendering/directional_shadow_cache.h"
 
 namespace TestDirectionalShadowCache {
@@ -70,7 +72,7 @@ static DirectionalShadowCache::Step run_frame(DirectionalShadowCache &r_cache, u
 	r_cache.prepare_cascade(0, p_request, p_frame);
 	const DirectionalShadowCache::Step step = r_cache.finish_cascade(0, p_casters, p_frame);
 	if (step == DirectionalShadowCache::STEP_UPDATE) {
-		r_cache.set_contents(0, p_casters.cached_signature, p_casters.cached_count);
+		r_cache.add_contents(0, p_casters.cached_signature, p_casters.cached_count);
 	}
 	return step;
 }
@@ -243,7 +245,7 @@ TEST_CASE("[DirectionalShadowCache] Updates of several cascades are spread") {
 			cache.prepare_cascade(i, make_request(Vector3(), 20.0 + frame * 0.005), frame);
 			if (cache.finish_cascade(i, make_casters(10), frame) == DirectionalShadowCache::STEP_UPDATE) {
 				const DirectionalShadowCache::CasterSummary casters = make_casters(10);
-				cache.set_contents(i, casters.cached_signature, casters.cached_count);
+				cache.add_contents(i, casters.cached_signature, casters.cached_count);
 				updates++;
 			}
 		}
@@ -252,6 +254,309 @@ TEST_CASE("[DirectionalShadowCache] Updates of several cascades are spread") {
 		}
 	}
 	CHECK(max_updates == 1);
+}
+
+/// A scene with one cascade. It does the same as RendererSceneCull and the renderers, with lists of casters
+/// in place of textures.
+struct FakeScene {
+	struct Caster {
+		Vector3 position;
+		uint64_t change_id = 0;
+		uint32_t mesh = 0;
+		bool visible = true;
+		uint64_t content_ids[2] = {};
+	};
+	LocalVector<Caster> casters;
+	uint64_t change_counter = 0;
+
+	DirectionalShadowCache cache;
+	HashMap<uint32_t, uint64_t> cache_texture; // The change IDs of the casters that were drawn.
+	HashMap<uint32_t, uint64_t> refresh_texture;
+	uint64_t frame = 0;
+
+	// Results of the last frame.
+	DirectionalShadowCache::Step step = DirectionalShadowCache::STEP_DISABLED;
+	uint32_t drawn_count = 0;
+	bool swapped = false;
+	int wrong_shadows = 0;
+
+	FakeScene(uint32_t p_count, uint32_t p_mesh_count, real_t p_extent) {
+		RandomPCG random(1);
+		casters.resize(p_count);
+		for (Caster &caster : casters) {
+			caster.position = Vector3(random.random(-p_extent, p_extent), 0, random.random(-p_extent, p_extent));
+			caster.mesh = random.rand(p_mesh_count);
+			caster.change_id = ++change_counter;
+		}
+	}
+
+	static bool is_inside(const DirectionalShadowCache::Window &p_window, const Vector3 &p_position) {
+		Plane planes[6];
+		p_window.get_caster_planes(planes);
+		for (const Plane &plane : planes) {
+			if (plane.is_point_over(p_position)) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	void draw(const DirectionalShadowCache::WindowRequest &p_request) {
+		frame++;
+		cache.prepare_cascade(0, p_request, frame);
+		const DirectionalShadowCache::Cascade &cascade = cache.get_cascade(0);
+		const DirectionalShadowCache::Refresh &refresh = cache.get_refresh();
+
+		DirectionalShadowCache::CasterSummary summary;
+		DirectionalShadowCache::RefreshSummary refresh_summary;
+		LocalVector<uint32_t> static_casters;
+		LocalVector<uint32_t> uncached_casters;
+		LocalVector<uint32_t> refresh_casters;
+		for (uint32_t i = 0; i < casters.size(); i++) {
+			const Caster &caster = casters[i];
+			const uint64_t hash = DirectionalShadowCache::hash_change_id(caster.change_id);
+			if (is_inside(cascade, caster.position)) {
+				const bool is_cached = !cascade.update_required && caster.content_ids[cascade.content_slot] == cascade.contents.id;
+				if (is_cached) {
+					summary.cached_signature += hash;
+					summary.cached_count++;
+					summary.hidden_count += !caster.visible;
+				}
+				if (caster.visible) {
+					summary.static_count++;
+					static_casters.push_back(i);
+					if (!is_cached) {
+						uncached_casters.push_back(i);
+						summary.drawn_cells.add_rect(0.5, 0.5, 0.5, 0.5);
+					}
+				}
+			}
+			if (refresh.is_active() && is_inside(refresh.window, caster.position)) {
+				const uint32_t key = DirectionalShadowCache::get_draw_key(caster.mesh, i);
+				if (caster.content_ids[1 - cascade.content_slot] == refresh.contents.id) {
+					refresh_summary.drawn_signature += hash;
+					refresh_summary.drawn_count++;
+				} else if (caster.visible && refresh.is_counting()) {
+					refresh_summary.add_key(key);
+				} else if (caster.visible && key < refresh.get_key_limit()) {
+					refresh_casters.push_back(i);
+				}
+			}
+		}
+
+		step = cache.finish_cascade(0, summary, frame);
+		drawn_count = 0;
+		swapped = cascade.swap_required;
+		if (swapped) {
+			cache_texture = refresh_texture;
+		}
+		if (step == DirectionalShadowCache::STEP_UPDATE) {
+			if (cascade.clear_required) {
+				cache_texture.clear();
+			}
+			uint64_t signature = 0;
+			uint32_t count = 0;
+			for (const uint32_t i : static_casters) {
+				if (casters[i].content_ids[cascade.content_slot] != cascade.contents.id) {
+					casters[i].content_ids[cascade.content_slot] = cascade.contents.id;
+					cache_texture[i] = casters[i].change_id;
+					signature += DirectionalShadowCache::hash_change_id(casters[i].change_id);
+					count++;
+				}
+			}
+			cache.add_contents(0, signature, count);
+			drawn_count += count;
+			uncached_casters.clear();
+		}
+		if (cache.finish_refresh(refresh_summary, frame)) {
+			if (refresh.step == 0) {
+				refresh_texture.clear();
+			}
+			uint64_t signature = 0;
+			for (const uint32_t i : refresh_casters) {
+				casters[i].content_ids[1 - cascade.content_slot] = refresh.contents.id;
+				refresh_texture[i] = casters[i].change_id;
+				signature += DirectionalShadowCache::hash_change_id(casters[i].change_id);
+			}
+			cache.add_refresh_contents(signature, refresh_casters.size());
+			drawn_count += refresh_casters.size();
+		}
+
+		// Every visible caster needs a shadow, and there must not be one of an earlier state.
+		HashMap<uint32_t, uint64_t> atlas(cache_texture);
+		for (const uint32_t i : uncached_casters) {
+			atlas[i] = casters[i].change_id;
+		}
+		wrong_shadows = 0;
+		for (const uint32_t i : static_casters) {
+			wrong_shadows += !atlas.has(i);
+		}
+		for (const KeyValue<uint32_t, uint64_t> &E : atlas) {
+			wrong_shadows += casters[E.key].change_id != E.value;
+		}
+	}
+};
+
+TEST_CASE("[DirectionalShadowCache] Refreshes are spread over several frames") {
+	// Many meshes, and a single one.
+	for (const uint32_t mesh_count : { 200, 1 }) {
+		CAPTURE(mesh_count);
+		FakeScene scene(4000, mesh_count, 200.0);
+		scene.draw(make_request());
+		CHECK(scene.step == DirectionalShadowCache::STEP_UPDATE);
+		const uint32_t all = scene.drawn_count;
+		REQUIRE(all > 1000);
+
+		int swaps = 0;
+		int wrong = 0;
+		uint32_t max_drawn = 0;
+		for (int i = 1; i < 600; i++) {
+			// The margin is 10 m, and the light turns a bit as well.
+			scene.draw(make_request(Vector3(i * 0.1, 0, 0), 45.0 + i * 0.0005));
+			swaps += scene.swapped;
+			wrong += scene.wrong_shadows;
+			max_drawn = MAX(max_drawn, scene.drawn_count);
+		}
+		CHECK(wrong == 0);
+		CHECK(swaps >= 6);
+		CHECK(swaps <= 12);
+		CHECK(max_drawn < all / 5);
+	}
+}
+
+TEST_CASE("[DirectionalShadowCache] Refreshes that are needed early") {
+	FakeScene scene(4000, 200, 200.0);
+	real_t x = 0.0;
+	scene.draw(make_request());
+	const uint32_t all = scene.drawn_count;
+	while (scene.cache.get_refresh().step < 4) {
+		x += 0.1;
+		scene.draw(make_request(Vector3(x, 0, 0)));
+		REQUIRE(x < 10.0);
+	}
+
+	SUBCASE("The rest is added at once") {
+		x += 5.0;
+		scene.draw(make_request(Vector3(x, 0, 0)));
+		CHECK(scene.swapped);
+		CHECK(scene.step == DirectionalShadowCache::STEP_UPDATE);
+		CHECK_FALSE(scene.cache.get_cascade(0).clear_required);
+		CHECK(scene.drawn_count > 0);
+		CHECK(scene.drawn_count < all * 0.9);
+		CHECK(scene.wrong_shadows == 0);
+	}
+
+	SUBCASE("The new window is too far away as well") {
+		scene.draw(make_request(Vector3(x + 50.0, 0, 0)));
+		CHECK_FALSE(scene.swapped);
+		CHECK(scene.cache.get_cascade(0).clear_required);
+		CHECK_FALSE(scene.cache.get_refresh().is_active());
+		CHECK(scene.wrong_shadows == 0);
+	}
+
+	SUBCASE("Changed settings") {
+		DirectionalShadowCache::WindowRequest request = make_request(Vector3(x, 0, 0));
+		request.settings_hash = 1;
+		scene.draw(request);
+		CHECK_FALSE(scene.swapped);
+		CHECK(scene.cache.get_cascade(0).clear_required);
+		CHECK_FALSE(scene.cache.get_refresh().is_active());
+	}
+
+	SUBCASE("The camera stops") {
+		for (int i = 0; i < 20; i++) {
+			scene.draw(make_request(Vector3(x, 0, 0)));
+			CHECK(scene.wrong_shadows == 0);
+		}
+		CHECK(scene.step == DirectionalShadowCache::STEP_REUSE);
+		CHECK(scene.cache.get_cascade(0).origin.x == doctest::Approx(x).epsilon(0.1));
+	}
+}
+
+TEST_CASE("[DirectionalShadowCache] Changes during a refresh") {
+	FakeScene scene(2000, 50, 150.0);
+	RandomPCG random(2);
+	int wrong = 0;
+	int swaps = 0;
+	for (int i = 0; i < 3000; i++) {
+		if (i % 50 == 0) {
+			FakeScene::Caster &caster = scene.casters[random.rand(scene.casters.size())];
+			caster.position.x += 1.0;
+			caster.change_id = ++scene.change_counter;
+		}
+		if (i % 20 == 0) {
+			FakeScene::Caster &caster = scene.casters[random.rand(scene.casters.size())];
+			caster.visible = !caster.visible;
+		}
+		scene.draw(make_request(Vector3(Math::sin(i * 0.003) * 60.0, 0, 0)));
+		wrong += scene.wrong_shadows;
+		swaps += scene.swapped;
+	}
+	CHECK(wrong == 0);
+	CHECK(swaps > 5);
+}
+
+TEST_CASE("[DirectionalShadowCache] Casters are added to the cache and removed from it") {
+	FakeScene scene(2000, 50, 90.0);
+	for (int i = 0; i < 100; i++) {
+		scene.casters[i].visible = false;
+	}
+	scene.draw(make_request());
+	const uint32_t all = scene.drawn_count;
+
+	for (int i = 0; i < 100; i++) {
+		scene.casters[i].visible = true;
+	}
+	uint32_t drawn = 0;
+	for (int i = 0; i < 200; i++) {
+		scene.draw(make_request());
+		CHECK(scene.wrong_shadows == 0);
+		drawn += scene.drawn_count;
+	}
+	CHECK_MESSAGE(drawn == 100, "The others do not have to be drawn again.");
+	CHECK(scene.step == DirectionalShadowCache::STEP_REUSE);
+	CHECK(scene.cache_texture.size() == all + 100);
+
+	for (int i = 0; i < 50; i++) {
+		scene.casters[i].visible = false;
+	}
+	uint32_t max_drawn = 0;
+	for (int i = 0; i < 200; i++) {
+		scene.draw(make_request());
+		max_drawn = MAX(max_drawn, scene.drawn_count);
+	}
+	CHECK(scene.cache_texture.size() == all + 50);
+	CHECK(max_drawn < all / 5);
+	CHECK(scene.step == DirectionalShadowCache::STEP_REUSE);
+}
+
+TEST_CASE("[DirectionalShadowCache] A refresh of a cascade that is not used anymore") {
+	DirectionalShadowCache cache;
+	DirectionalShadowCache::RefreshSummary summary;
+	const DirectionalShadowCache::CasterSummary casters = make_casters(1000);
+	for (int i = 0; i < 2; i++) {
+		cache.prepare_cascade(i, make_request(), 1);
+		cache.finish_cascade(i, casters, 1);
+		cache.add_contents(i, casters.cached_signature, casters.cached_count);
+	}
+
+	uint64_t frame = 2;
+	while (!cache.get_refresh().is_active()) {
+		cache.prepare_cascade(0, make_request(Vector3(frame * 0.1, 0, 0)), frame);
+		cache.prepare_cascade(1, make_request(Vector3(frame * 0.1 + 1.0, 0, 0)), frame);
+		cache.finish_refresh(summary, frame);
+		frame++;
+		REQUIRE(frame < 100);
+	}
+	CHECK(cache.get_refresh().cascade == 1);
+
+	// The second one is not prepared anymore.
+	while (cache.get_refresh().cascade == 1) {
+		cache.prepare_cascade(0, make_request(Vector3(frame * 0.1, 0, 0)), frame);
+		frame++;
+		REQUIRE(frame < 100);
+	}
+	CHECK(cache.get_refresh().cascade == 0);
 }
 
 TEST_CASE("[DirectionalShadowCache] Only changed cells are restored") {

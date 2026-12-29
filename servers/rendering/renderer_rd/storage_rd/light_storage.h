@@ -460,10 +460,16 @@ private:
 		RID cache_depth;
 		RID cache_fb;
 
+		// The size of one cascade, for contents that will be copied to the cache later.
+		RID refresh_depth;
+		RID refresh_fb;
+		Size2i refresh_size;
+
 		uint64_t version = 1;
 	} directional_shadow;
 
 	void _free_directional_shadow_cache();
+	void _free_directional_shadow_refresh();
 
 	/* SHADOW CUBEMAPS */
 
@@ -1217,6 +1223,13 @@ public:
 	_FORCE_INLINE_ RID directional_shadow_cache_get_fb() {
 		return directional_shadow.cache_fb;
 	}
+
+	_FORCE_INLINE_ RID directional_shadow_refresh_get_texture() {
+		return directional_shadow.refresh_depth;
+	}
+
+	/// Creates the texture if necessary. Its contents are lost when the size changes.
+	RID directional_shadow_refresh_get_fb(const Size2i &p_size);
 
 	_FORCE_INLINE_ void directional_shadow_increase_current_light() {
 		directional_shadow.current_light++;

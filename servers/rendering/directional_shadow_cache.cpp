@@ -38,11 +38,18 @@ static constexpr real_t WINDOW_MARGIN = 1.1;
 // A window that is this much larger than a new one would be wastes too much resolution.
 static constexpr real_t WINDOW_MAX_OVERSIZE = 1.5;
 // Part of the margin or of the angle tolerance after which an update is made early, if no other cascade
-// was updated in the frame. This spreads the updates over several frames.
+// was updated in the frame. This leaves time for a refresh.
 static constexpr real_t EARLY_UPDATE_THRESHOLD = 0.6;
 
-// Static casters which are not in the cache (or that are in the cache, but should be hidden) lead to an
-// update when they are more than 1/4 of the contents, or when the contents have this age in frames.
+// With fewer casters than this, the contents are drawn at once.
+static constexpr uint32_t REFRESH_MIN_CASTERS = 128;
+static constexpr uint32_t REFRESH_MIN_CASTERS_PER_STEP = 64;
+// One frame to count the casters, one to use the result, and one in case that the camera gets faster.
+static constexpr real_t REFRESH_RESERVED_FRAMES = 3.0;
+static constexpr real_t USED_MARGIN_PER_FRAME_DECAY = 0.95;
+
+// Static casters which are not in the cache are added to it when they are more than 1/4 of the contents,
+// or after this number of frames. The same limits are used to remove casters that should be hidden.
 static constexpr uint64_t OUTDATED_CONTENT_FRAMES = 64;
 static constexpr uint32_t OUTDATED_CONTENT_MIN_CASTERS = 16;
 
@@ -150,27 +157,27 @@ void DirectionalShadowCache::CellMask::get_rects(const Size2i &p_texture_size, b
 	r_rects.push_back(Rect2i(Point2i(), p_texture_size));
 }
 
-DirectionalShadowCache::WindowProjection DirectionalShadowCache::get_window_projection(const Cascade &p_cascade) {
+DirectionalShadowCache::WindowProjection DirectionalShadowCache::get_window_projection(const Window &p_window) {
 	WindowProjection projection;
-	const real_t scale = 0.5 / p_cascade.half_extent;
-	projection.x_vec = p_cascade.basis.get_column(Vector3::AXIS_X) * scale;
-	projection.y_vec = p_cascade.basis.get_column(Vector3::AXIS_Y) * scale;
-	projection.x_offset = 0.5 - projection.x_vec.dot(p_cascade.center);
-	projection.y_offset = 0.5 - projection.y_vec.dot(p_cascade.center);
+	const real_t scale = 0.5 / p_window.half_extent;
+	projection.x_vec = p_window.basis.get_column(Vector3::AXIS_X) * scale;
+	projection.y_vec = p_window.basis.get_column(Vector3::AXIS_Y) * scale;
+	projection.x_offset = 0.5 - projection.x_vec.dot(p_window.center);
+	projection.y_offset = 0.5 - projection.y_vec.dot(p_window.center);
 	return projection;
 }
 
-Transform3D DirectionalShadowCache::Cascade::get_transform() const {
+Transform3D DirectionalShadowCache::Window::get_transform() const {
 	return Transform3D(basis, center + basis.get_column(Vector3::AXIS_Z) * (radius + pancake_size));
 }
 
-Projection DirectionalShadowCache::Cascade::get_projection() const {
+Projection DirectionalShadowCache::Window::get_projection() const {
 	Projection projection;
 	projection.set_orthogonal(-half_extent, half_extent, -half_extent, half_extent, 0, get_depth_range());
 	return projection;
 }
 
-void DirectionalShadowCache::Cascade::get_caster_planes(Plane r_planes[6]) const {
+void DirectionalShadowCache::Window::get_caster_planes(Plane r_planes[6]) const {
 	const Vector3 x_vec = basis.get_column(Vector3::AXIS_X);
 	const Vector3 y_vec = basis.get_column(Vector3::AXIS_Y);
 	const Vector3 z_vec = basis.get_column(Vector3::AXIS_Z);
@@ -186,36 +193,84 @@ void DirectionalShadowCache::Cascade::get_caster_planes(Plane r_planes[6]) const
 	r_planes[5] = Plane(-z_vec, -(z - radius));
 }
 
-void DirectionalShadowCache::_place_window(Cascade &r_cascade, const WindowRequest &p_request) {
-	r_cascade.placed = true;
-	r_cascade.basis = p_request.light_basis;
-	r_cascade.origin = p_request.camera_position;
-	r_cascade.radius = p_request.receiver_radius * WINDOW_MARGIN;
-	r_cascade.pancake_size = p_request.pancake_size;
-	r_cascade.texture_size = p_request.texture_size;
-	r_cascade.settings_hash = p_request.settings_hash;
+void DirectionalShadowCache::_place_window(Window &r_window, const WindowRequest &p_request) {
+	r_window.placed = true;
+	r_window.basis = p_request.light_basis;
+	r_window.origin = p_request.camera_position;
+	r_window.radius = p_request.receiver_radius * WINDOW_MARGIN;
+	r_window.pancake_size = p_request.pancake_size;
+	r_window.texture_size = p_request.texture_size;
+	r_window.settings_hash = p_request.settings_hash;
 
 	// Soft shadows sample the surroundings of a receiver.
-	const real_t soft_shadow_expand = Math::tan(Math::deg_to_rad(p_request.light_angular_size)) * r_cascade.get_depth_range();
+	const real_t soft_shadow_expand = Math::tan(Math::deg_to_rad(p_request.light_angular_size)) * r_window.get_depth_range();
 	// Two texels at each side for filtering and for the snapping below.
-	r_cascade.half_extent = (r_cascade.radius + soft_shadow_expand) * p_request.texture_size / MAX(p_request.texture_size - 4.0, 1.0);
+	r_window.half_extent = (r_window.radius + soft_shadow_expand) * p_request.texture_size / MAX(p_request.texture_size - 4.0, 1.0);
 
 	// Keep texels at the same place in the world when the window moves, so shadow edges do not change.
-	const real_t texel_size = r_cascade.get_texel_size();
-	const Vector3 x_vec = r_cascade.basis.get_column(Vector3::AXIS_X);
-	const Vector3 y_vec = r_cascade.basis.get_column(Vector3::AXIS_Y);
-	const Vector3 z_vec = r_cascade.basis.get_column(Vector3::AXIS_Z);
-	r_cascade.center = x_vec * Math::snapped(x_vec.dot(r_cascade.origin), texel_size) +
-			y_vec * Math::snapped(y_vec.dot(r_cascade.origin), texel_size) +
-			z_vec * z_vec.dot(r_cascade.origin);
+	const real_t texel_size = r_window.get_texel_size();
+	const Vector3 x_vec = r_window.basis.get_column(Vector3::AXIS_X);
+	const Vector3 y_vec = r_window.basis.get_column(Vector3::AXIS_Y);
+	const Vector3 z_vec = r_window.basis.get_column(Vector3::AXIS_Z);
+	r_window.center = x_vec * Math::snapped(x_vec.dot(r_window.origin), texel_size) +
+			y_vec * Math::snapped(y_vec.dot(r_window.origin), texel_size) +
+			z_vec * z_vec.dot(r_window.origin);
+}
+
+real_t DirectionalShadowCache::_get_used_margin(const Window &p_window, const WindowRequest &p_request) {
+	if (!p_window.placed || p_window.settings_hash != p_request.settings_hash || p_window.texture_size != p_request.texture_size || p_window.pancake_size != p_request.pancake_size) {
+		return Math::INF;
+	}
+	const real_t margin = p_window.radius - p_request.receiver_radius;
+	if (margin <= 0.0 || p_window.radius > p_request.receiver_radius * WINDOW_MARGIN * WINDOW_MAX_OVERSIZE) {
+		return Math::INF;
+	}
+
+	// Only the direction of the light matters. The sine is as good as the angle here, and precise for small angles.
+	const Vector3 window_direction = p_window.basis.get_column(Vector3::AXIS_Z);
+	const Vector3 light_direction = p_request.light_basis.get_column(Vector3::AXIS_Z);
+	if (window_direction.dot(light_direction) < 0.0) {
+		return Math::INF;
+	}
+	const real_t angle = Math::rad_to_deg(window_direction.cross(light_direction).length());
+	return MAX(p_window.origin.distance_to(p_request.camera_position) / margin, angle / MAX(p_request.angle_tolerance, (real_t)0.001));
+}
+
+uint32_t DirectionalShadowCache::_get_available_steps(const Cascade &p_cascade) {
+	const real_t frames = (1.0 - p_cascade.used_margin) / MAX(p_cascade.used_margin_per_frame, (real_t)1e-6);
+	return (uint32_t)CLAMP(frames - REFRESH_RESERVED_FRAMES, (real_t)0.0, (real_t)MAX_REFRESH_STEPS);
 }
 
 void DirectionalShadowCache::_start_contents(Cascade &r_cascade, uint64_t p_frame) {
-	r_cascade.content_id = ++content_id_counter;
-	r_cascade.signature = 0;
-	r_cascade.caster_count = 0;
+	r_cascade.contents = Contents();
+	r_cascade.contents.id = ++content_id_counter;
 	r_cascade.update_required = true;
+	r_cascade.append_required = false;
+	r_cascade.swap_required = false;
+	r_cascade.refresh_requested = false;
 	last_update_frame = p_frame;
+}
+
+void DirectionalShadowCache::_start_refresh(int p_cascade, const WindowRequest &p_request, uint32_t p_available_steps, uint64_t p_frame) {
+	refresh = Refresh();
+	refresh.cascade = p_cascade;
+	_place_window(refresh.window, p_request);
+	refresh.contents.id = ++content_id_counter;
+	refresh.available_steps = p_available_steps;
+	refresh.frame = p_frame;
+}
+
+void DirectionalShadowCache::_swap_refresh(Cascade &r_cascade, uint64_t p_frame) {
+	static_cast<Window &>(r_cascade) = refresh.window;
+	r_cascade.contents = refresh.contents;
+	r_cascade.content_slot = 1 - r_cascade.content_slot;
+	r_cascade.swap_required = true;
+	r_cascade.append_required = !refresh.is_complete();
+	r_cascade.refresh_requested = false;
+	r_cascade.update_frame = p_frame;
+	r_cascade.append_frame = p_frame;
+	last_update_frame = p_frame;
+	refresh = Refresh();
 }
 
 DirectionalShadowCache::DirectionalShadowCache() {
@@ -255,6 +310,7 @@ void DirectionalShadowCache::invalidate() {
 		cascade = Cascade();
 		cascade.changed_cells.set_all();
 	}
+	refresh = Refresh();
 }
 
 void DirectionalShadowCache::atlas_overwritten() {
@@ -266,33 +322,61 @@ void DirectionalShadowCache::atlas_overwritten() {
 const DirectionalShadowCache::Cascade &DirectionalShadowCache::prepare_cascade(int p_cascade, const WindowRequest &p_request, uint64_t p_frame) {
 	Cascade &cascade = cascades[p_cascade];
 
-	bool move_window = !cascade.placed || cascade.settings_hash != p_request.settings_hash || cascade.texture_size != p_request.texture_size || cascade.pancake_size != p_request.pancake_size;
-	bool move_early = false;
-
-	if (!move_window) {
-		const real_t distance = cascade.origin.distance_to(p_request.camera_position);
-		const real_t margin = cascade.radius - p_request.receiver_radius;
-		// Only the direction matters. The sine is as good as the angle here, and precise for small angles.
-		const real_t angle = Math::rad_to_deg(cascade.basis.get_column(Vector3::AXIS_Z).cross(p_request.light_basis.get_column(Vector3::AXIS_Z)).length());
-		const bool is_opposite = cascade.basis.get_column(Vector3::AXIS_Z).dot(p_request.light_basis.get_column(Vector3::AXIS_Z)) < 0.0;
-		const real_t angle_tolerance = MAX(p_request.angle_tolerance, (real_t)0.001);
-
-		move_window = distance > margin || is_opposite || angle > angle_tolerance || cascade.radius > p_request.receiver_radius * WINDOW_MARGIN * WINDOW_MAX_OVERSIZE;
-		move_early = distance > margin * EARLY_UPDATE_THRESHOLD || angle > angle_tolerance * EARLY_UPDATE_THRESHOLD;
+	// Movement can come in steps, such as with physics ticks, so the highest speed is only forgotten slowly.
+	const real_t used_margin = _get_used_margin(cascade, p_request);
+	cascade.used_margin_per_frame *= USED_MARGIN_PER_FRAME_DECAY;
+	if (Math::is_finite(used_margin) && Math::is_finite(cascade.used_margin)) {
+		cascade.used_margin_per_frame = MAX(cascade.used_margin_per_frame, used_margin - cascade.used_margin);
 	}
+	cascade.used_margin = used_margin;
 
 	cascade.bypassed = p_frame < cascade.bypass_until_frame;
 	cascade.update_required = false;
+	cascade.append_required = false;
+	cascade.clear_required = false;
+	cascade.swap_required = false;
 
-	if (move_window || (move_early && !cascade.bypassed && last_update_frame != p_frame)) {
+	bool move_window = used_margin > 1.0;
+	bool move_early = !cascade.bypassed && (used_margin > EARLY_UPDATE_THRESHOLD || cascade.refresh_requested);
+
+	if (refresh.cascade == p_cascade) {
+		const real_t refresh_used_margin = _get_used_margin(refresh.window, p_request);
+		if (cascade.bypassed || cascade.contents.id == 0 || refresh_used_margin > 1.0) {
+			refresh = Refresh();
+		} else if (refresh.is_complete() || (move_window && refresh.step > 0)) {
+			// If the refresh is needed before it is complete, the rest is drawn in this frame.
+			_swap_refresh(cascade, p_frame);
+			cascade.used_margin = refresh_used_margin;
+			move_window = false;
+			move_early = false;
+		} else if (move_window) {
+			refresh = Refresh();
+		} else {
+			move_early = false; // Already in progress.
+		}
+	}
+
+	if (move_early && !move_window && cascade.contents.caster_count >= REFRESH_MIN_CASTERS) {
+		const uint32_t available_steps = _get_available_steps(cascade);
+		if (available_steps >= 2) {
+			// A refresh that nobody works on belongs to a cascade that does not exist anymore.
+			if (!refresh.is_active() || refresh.frame + 1 < p_frame) {
+				_start_refresh(p_cascade, p_request, available_steps, p_frame);
+			}
+			move_early = false; // Another cascade may have to finish first.
+		}
+	}
+
+	if (move_window || (move_early && last_update_frame != p_frame)) {
 		_place_window(cascade, p_request);
-		cascade.content_id = 0;
+		cascade.used_margin = 0.0;
+		cascade.contents.id = 0;
 	}
 
 	if (cascade.bypassed) {
-		cascade.content_id = 0;
+		cascade.contents.id = 0;
 		cascade.changed_cells.set_all();
-	} else if (cascade.content_id == 0) {
+	} else if (cascade.contents.id == 0) {
 		_start_contents(cascade, p_frame);
 	}
 
@@ -307,22 +391,28 @@ DirectionalShadowCache::Step DirectionalShadowCache::finish_cascade(int p_cascad
 	}
 
 	if (!cascade.update_required) {
-		// A caster in the cache was changed, removed or hidden: its shadow must not stay.
-		bool update = p_casters.cached_signature != cascade.signature || p_casters.cached_count != cascade.caster_count;
-
-		if (!update) {
-			// The shadows on screen are right, but there is something to gain from an update.
-			const uint32_t visible_cached_count = p_casters.cached_count - p_casters.hidden_count;
-			const uint32_t outdated_count = p_casters.static_count - visible_cached_count + p_casters.hidden_count;
-			if (outdated_count > MAX(OUTDATED_CONTENT_MIN_CASTERS, cascade.caster_count / 4)) {
-				update = true;
-			} else if (outdated_count > 0 && p_frame >= cascade.update_frame + OUTDATED_CONTENT_FRAMES && last_update_frame != p_frame) {
-				update = true;
-			}
-		}
-
-		if (update) {
+		if (p_casters.cached_signature != cascade.contents.signature || p_casters.cached_count != cascade.contents.caster_count) {
+			// A caster in the cache was changed, removed or hidden: its shadow must not stay.
 			_start_contents(cascade, p_frame);
+			if (refresh.cascade == p_cascade) {
+				refresh = Refresh(); // Most likely it has the same caster.
+			}
+		} else {
+			// The shadows on screen are right, but there is something to gain from an update.
+			const uint32_t many = MAX(OUTDATED_CONTENT_MIN_CASTERS, cascade.contents.caster_count / 4);
+			const uint32_t added_count = p_casters.static_count - (p_casters.cached_count - p_casters.hidden_count);
+
+			if (added_count > many || (added_count > 0 && p_frame >= cascade.append_frame + OUTDATED_CONTENT_FRAMES && last_update_frame != p_frame)) {
+				cascade.append_required = true;
+			}
+			if (p_casters.hidden_count > many || (p_casters.hidden_count > 0 && p_frame >= cascade.update_frame + OUTDATED_CONTENT_FRAMES && last_update_frame != p_frame)) {
+				// Casters can only be removed by drawing the others again.
+				if (cascade.contents.caster_count >= REFRESH_MIN_CASTERS) {
+					cascade.refresh_requested = true;
+				} else {
+					_start_contents(cascade, p_frame);
+				}
+			}
 		}
 	}
 
@@ -337,6 +427,12 @@ DirectionalShadowCache::Step DirectionalShadowCache::finish_cascade(int p_cascad
 			cascade.update_streak = 0;
 		}
 		cascade.update_frame = p_frame;
+	}
+
+	if (cascade.update_required || cascade.append_required) {
+		cascade.append_frame = p_frame;
+		last_update_frame = p_frame;
+		cascade.clear_required = cascade.update_required;
 		// All casters that are static are in the cache now, but it costs little to restore some more cells
 		// than necessary in the next frame.
 		cascade.restore_cells.set_all();
@@ -344,13 +440,84 @@ DirectionalShadowCache::Step DirectionalShadowCache::finish_cascade(int p_cascad
 		return STEP_UPDATE;
 	}
 
+	if (cascade.swap_required) {
+		cascade.changed_cells.set_all();
+	}
 	cascade.restore_cells = cascade.changed_cells;
 	cascade.changed_cells = p_casters.drawn_cells;
 	return cascade.restore_cells.is_empty() && cascade.changed_cells.is_empty() ? STEP_REUSE : STEP_COMPOSE;
 }
 
-void DirectionalShadowCache::set_contents(int p_cascade, uint64_t p_signature, uint32_t p_caster_count) {
-	Cascade &cascade = cascades[p_cascade];
-	cascade.signature = p_signature;
-	cascade.caster_count = p_caster_count;
+void DirectionalShadowCache::add_contents(int p_cascade, uint64_t p_signature, uint32_t p_caster_count) {
+	Contents &contents = cascades[p_cascade].contents;
+	contents.signature += p_signature;
+	contents.caster_count += p_caster_count;
+}
+
+bool DirectionalShadowCache::finish_refresh(const RefreshSummary &p_casters, uint64_t p_frame) {
+	if (!refresh.is_active() || refresh.is_complete()) {
+		return false;
+	}
+	refresh.frame = p_frame;
+
+	if (refresh.is_counting()) {
+		uint32_t remaining = 0;
+		for (const uint32_t count : p_casters.key_counts) {
+			remaining += count;
+		}
+
+		uint32_t remaining_steps = CLAMP(Math::division_round_up(remaining, REFRESH_MIN_CASTERS_PER_STEP), 1u, refresh.available_steps);
+		uint32_t step_casters = 0;
+		for (uint32_t key = 0; key < DRAW_KEY_COUNT && remaining_steps > 1; key++) {
+			step_casters += p_casters.key_counts[key];
+			if (step_casters * remaining_steps >= remaining) {
+				refresh.key_limits[refresh.step_count++] = key + 1;
+				remaining -= step_casters;
+				step_casters = 0;
+				remaining_steps--;
+				if (remaining == 0) {
+					break;
+				}
+			}
+		}
+		if (remaining > 0 || refresh.step_count == 0) {
+			refresh.step_count++;
+		}
+		// Includes casters that become static in the meantime.
+		refresh.key_limits[refresh.step_count - 1] = DRAW_KEY_COUNT;
+		return false;
+	}
+
+	if (p_casters.drawn_signature != refresh.contents.signature || p_casters.drawn_count != refresh.contents.caster_count) {
+		// One of the casters that are already drawn was changed or removed.
+		refresh = Refresh();
+		return false;
+	}
+	return true;
+}
+
+void DirectionalShadowCache::add_refresh_contents(uint64_t p_signature, uint32_t p_caster_count) {
+	refresh.contents.signature += p_signature;
+	refresh.contents.caster_count += p_caster_count;
+	refresh.step++;
+}
+
+void DirectionalShadowCache::RefreshSummary::clear() {
+	drawn_signature = 0;
+	drawn_count = 0;
+	if (has_key_counts) {
+		has_key_counts = false;
+		memset(key_counts, 0, sizeof(key_counts));
+	}
+}
+
+void DirectionalShadowCache::RefreshSummary::append(const RefreshSummary &p_other) {
+	drawn_signature += p_other.drawn_signature;
+	drawn_count += p_other.drawn_count;
+	if (p_other.has_key_counts) {
+		has_key_counts = true;
+		for (uint32_t i = 0; i < DRAW_KEY_COUNT; i++) {
+			key_counts[i] += p_other.key_counts[i];
+		}
+	}
 }

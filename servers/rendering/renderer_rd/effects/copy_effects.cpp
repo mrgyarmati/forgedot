@@ -1133,7 +1133,7 @@ void CopyEffects::copy_cubemap_to_dp(RID p_source_rd_texture, RID p_dst_framebuf
 	RD::get_singleton()->draw_list_end();
 }
 
-void CopyEffects::copy_depth_rects(RID p_source_rd_texture, RID p_dst_framebuffer, const Rect2i &p_region, const LocalVector<Rect2i> &p_rects) {
+void CopyEffects::copy_depth_rects(RID p_source_rd_texture, RID p_dst_framebuffer, const Rect2i &p_region, const LocalVector<Rect2i> &p_rects, const Point2i &p_source_offset) {
 	if (p_rects.is_empty()) {
 		return;
 	}
@@ -1155,11 +1155,13 @@ void CopyEffects::copy_depth_rects(RID p_source_rd_texture, RID p_dst_framebuffe
 	RD::get_singleton()->draw_list_bind_render_pipeline(draw_list, copy_depth.pipeline.get_render_pipeline(RD::INVALID_ID, RD::get_singleton()->framebuffer_get_format(p_dst_framebuffer)));
 	RD::get_singleton()->draw_list_bind_uniform_set(draw_list, uniform_set_cache->get_cache(shader, 0, u_source_rd_texture), 0);
 	for (const Rect2i &rect : p_rects) {
-		CopyDepthPushConstant push_constant;
+		CopyDepthPushConstant push_constant = {};
 		push_constant.rect[0] = float(rect.position.x - p_region.position.x) / p_region.size.x;
 		push_constant.rect[1] = float(rect.position.y - p_region.position.y) / p_region.size.y;
 		push_constant.rect[2] = float(rect.size.x) / p_region.size.x;
 		push_constant.rect[3] = float(rect.size.y) / p_region.size.y;
+		push_constant.source_offset[0] = p_source_offset.x;
+		push_constant.source_offset[1] = p_source_offset.y;
 		RD::get_singleton()->draw_list_set_push_constant(draw_list, &push_constant, sizeof(CopyDepthPushConstant));
 		RD::get_singleton()->draw_list_draw(draw_list, false, 1u, 6u);
 	}

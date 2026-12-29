@@ -8,6 +8,20 @@ the downloads. For the changes that come from Godot itself, see
 [How versions work](#how-versions-work) and [how to make a release](#making-a-release)
 are explained at the end.
 
+## Next release
+
+### Improved
+
+- **Cached sun shadows cause fewer slow frames.** When the camera or the sun has moved far
+  enough, the cached shadows have to be drawn again. This is now spread over up to 16
+  frames instead of happening in one. In a test with 6,000 objects and a camera that
+  drives at 25 m/s, the busiest frame drew 865 shadow casters instead of 6,121. Objects
+  that stop moving are added to the cache without drawing the others again.
+
+This needs a third shadow texture in video memory, with the size of one split. That is
+8 MB with a shadow map size of 4096 and four splits. When a cached object is moved or
+removed, its shadow still changes at once, so such a frame can still be slow.
+
 ## 4.8.1-f4
 
 Large worlds with a horizon: a simplified view of distant cells, cheaper sun shadows,

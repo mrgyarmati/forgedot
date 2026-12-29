@@ -2422,6 +2422,17 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 	}
 }
 
+static RendererSceneCull::Frustum _get_shadow_caster_frustum(const DirectionalShadowCache::Window &p_window) {
+	Plane caster_planes[6];
+	p_window.get_caster_planes(caster_planes);
+	Vector<Plane> planes;
+	planes.resize(6);
+	for (int i = 0; i < 6; i++) {
+		planes.write[i] = caster_planes[i];
+	}
+	return RendererSceneCull::Frustum(planes);
+}
+
 void RendererSceneCull::_light_instance_setup_directional_shadow_cache(int p_shadow_index, Instance *p_instance, const Transform3D &p_cam_transform, float p_screen_mesh_lod_threshold) {
 	const uint64_t frame = RSG::rasterizer->get_frame_number();
 	const RID light = p_instance->base;
@@ -2466,19 +2477,22 @@ void RendererSceneCull::_light_instance_setup_directional_shadow_cache(int p_sha
 		cascade.range_begin = cached.basis.get_column(Vector3::AXIS_Z).dot(cascade.transform.origin - p_cam_transform.origin);
 		cascade.uv_scale = Vector2(1.0, 1.0) / (cached.half_extent * 2.0);
 
-		Plane caster_planes[6];
-		cached.get_caster_planes(caster_planes);
-		Vector<Plane> planes;
-		planes.resize(6);
-		for (int j = 0; j < 6; j++) {
-			planes.write[j] = caster_planes[j];
-		}
-
 		cull.shadow_cache.cascades[i].enabled = !cached.bypassed;
 		cull.shadow_cache.cascades[i].update_required = cached.update_required;
-		cull.shadow_cache.cascades[i].content_id = cached.content_id;
-		cull.shadow_cache.cascades[i].caster_frustum = Frustum(planes);
+		cull.shadow_cache.cascades[i].content_id = cached.contents.id;
+		cull.shadow_cache.cascades[i].content_slot = cached.content_slot;
+		cull.shadow_cache.cascades[i].caster_frustum = _get_shadow_caster_frustum(cached);
 		cull.shadow_cache.cascades[i].projection = DirectionalShadowCache::get_window_projection(cached);
+	}
+
+	const DirectionalShadowCache::Refresh &refresh = directional_shadow_cache.get_refresh();
+	cull.shadow_cache.refresh.cascade = refresh.cascade < (int)shadow.cascade_count ? refresh.cascade : -1;
+	if (cull.shadow_cache.refresh.cascade >= 0) {
+		cull.shadow_cache.refresh.counting = refresh.is_counting();
+		cull.shadow_cache.refresh.key_limit = refresh.get_key_limit();
+		cull.shadow_cache.refresh.content_id = refresh.contents.id;
+		cull.shadow_cache.refresh.content_slot = 1 - directional_shadow_cache.get_cascade(refresh.cascade).content_slot;
+		cull.shadow_cache.refresh.caster_frustum = _get_shadow_caster_frustum(refresh.window);
 	}
 }
 
@@ -2486,21 +2500,54 @@ void RendererSceneCull::_finish_directional_shadow_cache_cascade(int p_cascade, 
 	InstanceCullResult::CachedCascade &result = scene_cull_result.cached_cascades[p_cascade];
 
 	r_shadow_data.cache_step = directional_shadow_cache.finish_cascade(p_cascade, result.casters, RSG::rasterizer->get_frame_number());
-	r_shadow_data.cache_restore_cells = directional_shadow_cache.get_cascade(p_cascade).restore_cells;
+	const DirectionalShadowCache::Cascade &cascade = directional_shadow_cache.get_cascade(p_cascade);
+	r_shadow_data.cache_restore_cells = cascade.restore_cells;
+	r_shadow_data.cache_clear = cascade.clear_required;
+	r_shadow_data.cache_swap = cascade.swap_required;
 	if (r_shadow_data.cache_step != DirectionalShadowCache::STEP_UPDATE) {
 		r_shadow_data.instances.merge_unordered(result.uncached_instances);
 		return;
 	}
 
-	const uint64_t content_id = directional_shadow_cache.get_cascade(p_cascade).content_id;
+	const uint64_t content_id = cascade.contents.id;
 	uint64_t signature = 0;
+	uint32_t caster_count = 0;
 	for (uint64_t i = 0; i < result.static_instances.size(); i++) {
 		Instance *instance = result.static_instances[i];
-		instance->shadow_cache_content_ids[p_cascade] = content_id;
+		uint64_t &instance_content_id = instance->shadow_cache_content_ids[p_cascade][cascade.content_slot];
+		if (instance_content_id == content_id) {
+			continue; // Already in the cache, and others are added to it.
+		}
+		instance_content_id = content_id;
 		signature += DirectionalShadowCache::hash_change_id(instance->shadow_change_id);
+		caster_count++;
 		r_shadow_data.cached_instances.push_back(static_cast<InstanceGeometryData *>(instance->base_data)->geometry_instance);
 	}
-	directional_shadow_cache.set_contents(p_cascade, signature, result.static_instances.size());
+	directional_shadow_cache.add_contents(p_cascade, signature, caster_count);
+}
+
+void RendererSceneCull::_finish_directional_shadow_cache_refresh(RendererSceneRender::RenderShadowData &r_shadow_data) {
+	InstanceCullResult::CacheRefresh &result = scene_cull_result.cache_refresh;
+	if (!directional_shadow_cache.finish_refresh(result.casters, RSG::rasterizer->get_frame_number())) {
+		return;
+	}
+
+	const DirectionalShadowCache::Refresh &refresh = directional_shadow_cache.get_refresh();
+	const Cull::ShadowCache::Refresh &refresh_cull = cull.shadow_cache.refresh;
+	r_shadow_data.cache_refresh.active = true;
+	r_shadow_data.cache_refresh.clear = refresh.step == 0;
+	r_shadow_data.cache_refresh.projection = refresh.window.get_projection();
+	r_shadow_data.cache_refresh.transform = refresh.window.get_transform();
+	r_shadow_data.cache_refresh.depth_range = refresh.window.get_depth_range();
+
+	uint64_t signature = 0;
+	for (uint64_t i = 0; i < result.instances.size(); i++) {
+		Instance *instance = result.instances[i];
+		instance->shadow_cache_content_ids[refresh_cull.cascade][refresh_cull.content_slot] = refresh_cull.content_id;
+		signature += DirectionalShadowCache::hash_change_id(instance->shadow_change_id);
+		r_shadow_data.cache_refresh.instances.push_back(static_cast<InstanceGeometryData *>(instance->base_data)->geometry_instance);
+	}
+	directional_shadow_cache.add_refresh_contents(signature, result.instances.size());
 }
 
 bool RendererSceneCull::_light_instance_update_shadow(Instance *p_instance, const Transform3D p_cam_transform, const Projection &p_cam_projection, bool p_cam_orthogonal, bool p_cam_vaspect, RID p_shadow_atlas, Scenario *p_scenario, float p_screen_mesh_lod_threshold, uint32_t p_visible_layers) {
@@ -3085,7 +3132,7 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 
 					InstanceCullResult::CachedCascade &result = cull_result.cached_cascades[k];
 					const bool is_visible = !HIDDEN_BY_VISIBILITY_CHECKS && VIS_CHECK;
-					const bool is_cached = !cascade.update_required && instance->shadow_cache_content_ids[k] == cascade.content_id;
+					const bool is_cached = !cascade.update_required && instance->shadow_cache_content_ids[k][cascade.content_slot] == cascade.content_id;
 
 					if (is_cached) {
 						result.casters.cached_signature += DirectionalShadowCache::hash_change_id(instance->shadow_change_id);
@@ -3098,6 +3145,22 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 						if (!is_cached && !cascade.update_required && light_culler->cull_directional_light(cull_data.scenario->instance_aabbs[i], shadow_cache.shadow_index, k) && IN_FRUSTUM(shadow.cascades[k].frustum)) {
 							result.uncached_instances.push_back(idata.instance_geometry);
 							cull_data.scenario->instance_aabbs[i].add_to_shadow_cells(cascade.projection, result.casters.drawn_cells);
+						}
+					}
+				}
+
+				// The window that one of the cascades is going to use next.
+				const Cull::ShadowCache::Refresh &refresh = shadow_cache.refresh;
+				if (refresh.cascade >= 0 && IN_FRUSTUM(refresh.caster_frustum)) {
+					if (instance->shadow_cache_content_ids[refresh.cascade][refresh.content_slot] == refresh.content_id) {
+						cull_result.cache_refresh.casters.drawn_signature += DirectionalShadowCache::hash_change_id(instance->shadow_change_id);
+						cull_result.cache_refresh.casters.drawn_count++;
+					} else if (!HIDDEN_BY_VISIBILITY_CHECKS && VIS_CHECK) {
+						const uint32_t draw_key = DirectionalShadowCache::get_draw_key(idata.base_rid.get_local_index(), instance->self.get_local_index());
+						if (refresh.counting) {
+							cull_result.cache_refresh.casters.add_key(draw_key);
+						} else if (draw_key < refresh.key_limit) {
+							cull_result.cache_refresh.instances.push_back(idata.instance);
 						}
 					}
 				}
@@ -3700,6 +3763,9 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 				render_shadow_data[max_shadows_used].instances.merge_unordered(scene_cull_result.directional_shadows[i].cascade_geometry_instances[j]);
 				if (cull.shadow_cache.shadow_index == (int32_t)i) {
 					_finish_directional_shadow_cache_cascade(j, render_shadow_data[max_shadows_used]);
+					if (cull.shadow_cache.refresh.cascade == (int32_t)j) {
+						_finish_directional_shadow_cache_refresh(render_shadow_data[max_shadows_used]);
+					}
 				}
 				max_shadows_used++;
 			}
@@ -3926,6 +3992,9 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 		render_shadow_data[i].instances.clear();
 		render_shadow_data[i].cached_instances.clear();
 		render_shadow_data[i].cache_step = DirectionalShadowCache::STEP_DISABLED;
+		render_shadow_data[i].cache_swap = false;
+		render_shadow_data[i].cache_refresh.active = false;
+		render_shadow_data[i].cache_refresh.instances.clear();
 	}
 	max_shadows_used = 0;
 
@@ -4720,6 +4789,7 @@ RendererSceneCull::RendererSceneCull() {
 	for (uint32_t i = 0; i < MAX_UPDATE_SHADOWS; i++) {
 		render_shadow_data[i].instances.set_page_pool(&geometry_instance_cull_page_pool);
 		render_shadow_data[i].cached_instances.set_page_pool(&geometry_instance_cull_page_pool);
+		render_shadow_data[i].cache_refresh.instances.set_page_pool(&geometry_instance_cull_page_pool);
 	}
 	for (uint32_t i = 0; i < SDFGI_MAX_CASCADES * SDFGI_MAX_REGIONS_PER_CASCADE; i++) {
 		render_sdfgi_data[i].instances.set_page_pool(&geometry_instance_cull_page_pool);
@@ -4752,6 +4822,7 @@ RendererSceneCull::~RendererSceneCull() {
 	for (uint32_t i = 0; i < MAX_UPDATE_SHADOWS; i++) {
 		render_shadow_data[i].instances.reset();
 		render_shadow_data[i].cached_instances.reset();
+		render_shadow_data[i].cache_refresh.instances.reset();
 	}
 	for (uint32_t i = 0; i < SDFGI_MAX_CASCADES * SDFGI_MAX_REGIONS_PER_CASCADE; i++) {
 		render_sdfgi_data[i].instances.reset();

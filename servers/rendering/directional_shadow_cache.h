@@ -35,6 +35,7 @@
 #include "core/math/projection.h"
 #include "core/math/rect2i.h"
 #include "core/math/transform_3d.h"
+#include "core/templates/hashfuncs.h"
 #include "core/templates/local_vector.h"
 #include "core/templates/rid.h"
 
@@ -47,6 +48,11 @@
 /// The window stays in place until the camera gets close to its border, which means that the depth of
 /// static objects in it can be kept in a second texture (the cache) and be reused for many frames.
 ///
+/// A window that has to follow the camera needs new contents, which can take longer to draw than a frame
+/// without a cache. So this starts early where possible: the contents of the new window are drawn over
+/// several frames into a third texture, while the old window is still in use. This is called a *refresh*.
+/// There is one at a time. When it is complete, the third texture is copied to the cache.
+///
 /// This class has no knowledge of instances or of the graphics API. RendererSceneCull feeds it with
 /// the camera, the light and a summary of the casters, and the renderers carry out the returned Step.
 class DirectionalShadowCache {
@@ -57,7 +63,8 @@ public:
 	enum Step {
 		/// Not cached: clear the tile in the shadow atlas and draw all casters into it.
 		STEP_DISABLED,
-		/// Draw the static casters into the cache, copy it to the atlas, then draw the other casters.
+		/// Draw static casters into the cache, copy it to the atlas, then draw the other casters. The cache has
+		/// to be cleared first if Cascade::clear_required is set, otherwise casters are added to it.
 		STEP_UPDATE,
 		/// Restore the parts of the atlas that are different from the cache, then draw the other casters.
 		STEP_COMPOSE,
@@ -118,8 +125,8 @@ public:
 		return p_id ^ (p_id >> 31);
 	}
 
-	struct Cascade {
-		// Window.
+	/// The area that a cascade covers.
+	struct Window {
 		bool placed = false;
 		Basis basis;
 		Vector3 origin; // Camera position when the window was placed.
@@ -130,28 +137,87 @@ public:
 		real_t texture_size = 0.0;
 		uint64_t settings_hash = 0;
 
-		// Contents.
-		uint64_t content_id = 0; // Unique for each time that the cache is drawn, 0 if there are no valid contents.
-		uint64_t signature = 0;
-		uint32_t caster_count = 0;
-		uint64_t update_frame = 0;
-		CellMask changed_cells; // Where the atlas is different from the cache.
-
-		// The current frame.
-		bool bypassed = false;
-		bool update_required = false;
-		CellMask restore_cells; // What has to be copied from the cache to the atlas.
-
-		// Protection against contents that change all the time.
-		uint32_t update_streak = 0;
-		uint64_t bypass_until_frame = 0;
-
 		real_t get_depth_range() const { return radius * 2.0 + pancake_size; }
 		real_t get_texel_size() const { return half_extent * 2.0 / texture_size; }
 		Transform3D get_transform() const;
 		Projection get_projection() const;
 		/// Planes around everything that can cast a shadow into the window. There is no limit towards the light.
 		void get_caster_planes(Plane r_planes[6]) const;
+	};
+
+	/// The casters that were drawn for a window.
+	struct Contents {
+		uint64_t id = 0; // Unique for each time that drawing starts anew, 0 if there are no valid contents.
+		uint64_t signature = 0;
+		uint32_t caster_count = 0;
+	};
+
+	struct Cascade : public Window {
+		Contents contents;
+		uint32_t content_slot = 0; // Which of the two content IDs of a caster belongs to `contents`. The other one is for a refresh.
+		uint64_t update_frame = 0; // When all of the contents were replaced.
+		uint64_t append_frame = 0; // When casters were added, or all of the contents were replaced.
+		CellMask changed_cells; // Where the atlas is different from the cache.
+
+		// The current frame.
+		bool bypassed = false;
+		bool update_required = false; // All static casters have to be drawn.
+		bool append_required = false; // The static casters which are not in the cache have to be added.
+		bool clear_required = false; // For STEP_UPDATE.
+		bool swap_required = false; // The result of a refresh has to be copied to the cache, before anything else is done.
+		CellMask restore_cells; // What has to be copied from the cache to the atlas.
+
+		// To predict when a new window is required.
+		real_t used_margin = 0.0; // Part of the margin or of the angle tolerance that is used up.
+		real_t used_margin_per_frame = 0.0;
+		bool refresh_requested = false;
+
+		// Protection against contents that change all the time.
+		uint32_t update_streak = 0;
+		uint64_t bypass_until_frame = 0;
+	};
+
+	/// The static casters of a refresh are divided by their draw key, so that each frame draws a similar number
+	/// of them. Instances of the same mesh have neighboring keys, as they are usually drawn together.
+	static constexpr uint32_t DRAW_KEY_COUNT = 1024;
+	static uint32_t get_draw_key(uint32_t p_base_index, uint32_t p_instance_index) {
+		return ((hash_murmur3_one_32(p_base_index) & 127) << 3) | (hash_murmur3_one_32(p_instance_index) & 7);
+	}
+
+	static constexpr uint32_t MAX_REFRESH_STEPS = 16;
+
+	struct Refresh {
+		int cascade = -1; // -1 if there is no refresh.
+		Window window;
+		Contents contents;
+		uint64_t frame = 0; // Last frame in which this was worked on.
+
+		// The first frame only counts the casters. Then, each step draws those which have a draw key below
+		// the limit of the step and which were not drawn before.
+		uint32_t available_steps = 0;
+		uint32_t step_count = 0; // 0 while counting.
+		uint32_t step = 0;
+		uint32_t key_limits[MAX_REFRESH_STEPS] = {};
+
+		bool is_active() const { return cascade >= 0; }
+		bool is_counting() const { return step_count == 0; }
+		bool is_complete() const { return step_count > 0 && step == step_count; }
+		uint32_t get_key_limit() const { return step < step_count ? key_limits[step] : 0; }
+	};
+
+	/// Summary of the static casters in the window of a refresh.
+	struct RefreshSummary {
+		uint64_t drawn_signature = 0; // Like CasterSummary, for the casters which were drawn in earlier steps.
+		uint32_t drawn_count = 0;
+		bool has_key_counts = false;
+		uint32_t key_counts[DRAW_KEY_COUNT] = {}; // Number of visible casters for each draw key. Only needed while counting.
+
+		void add_key(uint32_t p_key) {
+			has_key_counts = true;
+			key_counts[p_key]++;
+		}
+		void clear();
+		void append(const RefreshSummary &p_other);
 	};
 
 	/// The place of the window in the light's X and Y directions, to find the cells of a caster.
@@ -169,7 +235,7 @@ public:
 			r_cells.add_rect(x - extent_x, y - extent_y, x + extent_x, y + extent_y);
 		}
 	};
-	static WindowProjection get_window_projection(const Cascade &p_cascade);
+	static WindowProjection get_window_projection(const Window &p_window);
 
 private:
 	RID viewport;
@@ -182,9 +248,14 @@ private:
 	uint64_t last_update_frame = 0;
 
 	Cascade cascades[MAX_CASCADES];
+	Refresh refresh;
 
-	void _place_window(Cascade &r_cascade, const WindowRequest &p_request);
+	static void _place_window(Window &r_window, const WindowRequest &p_request);
+	static real_t _get_used_margin(const Window &p_window, const WindowRequest &p_request);
+	static uint32_t _get_available_steps(const Cascade &p_cascade);
 	void _start_contents(Cascade &r_cascade, uint64_t p_frame);
+	void _start_refresh(int p_cascade, const WindowRequest &p_request, uint32_t p_available_steps, uint64_t p_frame);
+	void _swap_refresh(Cascade &r_cascade, uint64_t p_frame);
 
 public:
 	DirectionalShadowCache();
@@ -205,9 +276,17 @@ public:
 	/// If the result has `bypassed` set, the window must be used without the cache.
 	const Cascade &prepare_cascade(int p_cascade, const WindowRequest &p_request, uint64_t p_frame);
 	/// Second step in a frame, after culling. When this returns STEP_UPDATE, the caller has to mark the
-	/// casters it draws with `get_cascade().content_id` and call `set_contents()`.
+	/// casters it draws with `get_cascade().contents.id` and call `add_contents()`.
 	Step finish_cascade(int p_cascade, const CasterSummary &p_casters, uint64_t p_frame);
-	void set_contents(int p_cascade, uint64_t p_signature, uint32_t p_caster_count);
+	void add_contents(int p_cascade, uint64_t p_signature, uint32_t p_caster_count);
+
+	/// The refresh in progress. Read it after all cascades were prepared.
+	const Refresh &get_refresh() const { return refresh; }
+	/// Last step in a frame if there is a refresh. When this returns true, the caller has to draw the casters below
+	/// the key limit for the window of the refresh, mark them with `get_refresh().contents.id` and call
+	/// `add_refresh_contents()`. The texture has to be cleared in the first step.
+	bool finish_refresh(const RefreshSummary &p_casters, uint64_t p_frame);
+	void add_refresh_contents(uint64_t p_signature, uint32_t p_caster_count);
 
 	const Cascade &get_cascade(int p_cascade) const { return cascades[p_cascade]; }
 };
