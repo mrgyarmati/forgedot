@@ -751,6 +751,74 @@ TEST_SUITE("[Navigation2D]") {
 		navigation_server->physics_process(0.0); // Give server some cycles to commit.
 	}
 
+	// Creates a region with a strip of `p_columns` quads that covers the rectangle from (0, 0) to `p_size`.
+	static RID create_strip_region(RID p_map, const Vector2 &p_position, const Vector2 &p_size, int p_columns) {
+		Vector<Vector2> vertices;
+		for (int i = 0; i <= p_columns; i++) {
+			const real_t x = p_size.x * i / p_columns;
+			vertices.push_back(Vector2(x, 0));
+			vertices.push_back(Vector2(x, p_size.y));
+		}
+		Ref<NavigationPolygon> navigation_polygon;
+		navigation_polygon.instantiate();
+		navigation_polygon->set_vertices(vertices);
+		for (int i = 0; i < p_columns; i++) {
+			navigation_polygon->add_polygon({ i * 2, i * 2 + 2, i * 2 + 3, i * 2 + 1 });
+		}
+
+		NavigationServer2D *navigation_server = NavigationServer2D::get_singleton();
+		RID region = navigation_server->region_create();
+		navigation_server->region_set_use_async_iterations(region, false);
+		navigation_server->region_set_transform(region, Transform2D(0, p_position));
+		navigation_server->region_set_navigation_polygon(region, navigation_polygon);
+		navigation_server->region_set_map(region, p_map);
+		return region;
+	}
+
+	TEST_CASE("[NavigationServer2D] Search limits should not cut off the path to the closest reachable position") {
+		NavigationServer2D *navigation_server = NavigationServer2D::get_singleton();
+		RID map = navigation_server->map_create();
+		navigation_server->map_set_active(map, true);
+		navigation_server->map_set_use_async_iterations(map, false);
+
+		// The target is on an island, so that the first search visits all 10 polygons of the strip.
+		RID region = create_strip_region(map, Vector2(0, 0), Vector2(200, 20), 10);
+		RID region_island = create_strip_region(map, Vector2(300, 0), Vector2(20, 20), 1);
+		navigation_server->physics_process(0.0);
+
+		Ref<NavigationPathQueryParameters2D> query_parameters;
+		query_parameters.instantiate();
+		query_parameters->set_map(map);
+		query_parameters->set_start_position(Vector2(10, 10));
+		query_parameters->set_target_position(Vector2(310, 10));
+		Ref<NavigationPathQueryResult2D> query_result;
+		query_result.instantiate();
+
+		// The path to the closest reachable position takes a second search, which must not count towards the limit.
+		// With 0 (unlimited), and with limits from just above the size of the strip to more than twice of it.
+		for (int max_polygons : { 0, 11, 15, 19, 20, 21, 30 }) {
+			CAPTURE(max_polygons);
+			query_parameters->set_path_search_max_polygons(max_polygons);
+			navigation_server->query_path(query_parameters, query_result);
+			const Vector<Vector2> path = query_result->get_path();
+			REQUIRE_GE(path.size(), 2);
+			CHECK(path[0].is_equal_approx(Vector2(10, 10)));
+			CHECK(path[path.size() - 1].is_equal_approx(Vector2(200, 10)));
+		}
+
+		// A limit below the size of the strip should still end the search early.
+		query_parameters->set_path_search_max_polygons(5);
+		navigation_server->query_path(query_parameters, query_result);
+		const Vector<Vector2> short_path = query_result->get_path();
+		REQUIRE_GE(short_path.size(), 2);
+		CHECK(short_path[short_path.size() - 1].is_equal_approx(Vector2(100, 10)));
+
+		navigation_server->free_rid(region_island);
+		navigation_server->free_rid(region);
+		navigation_server->free_rid(map);
+		navigation_server->physics_process(0.0);
+	}
+
 	TEST_CASE("[NavigationServer2D] Server should simplify path properly") {
 		real_t simplify_epsilon = 0.2;
 		Vector<Vector2> source_path;

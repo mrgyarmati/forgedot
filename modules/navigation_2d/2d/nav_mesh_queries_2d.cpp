@@ -353,7 +353,7 @@ void NavMeshQueries2D::_query_task_build_path_corridor(NavMeshPathQueryTask2D &p
 
 	const HashMap<const NavBaseIteration2D *, LocalVector<LocalVector<Nav2D::Connection>>> &navbases_polygons_external_connections = p_map_iteration.navbases_polygons_external_connections;
 
-	// True if we reached the max polygon search count or distance from the begin position.
+	// True if we reached the max polygon search count or distance from the begin position, or if the limits no longer apply.
 	bool path_search_max_reached = false;
 
 	const float path_search_max_distance_sqr = p_query_task.path_search_max_distance * p_query_task.path_search_max_distance;
@@ -456,6 +456,10 @@ void NavMeshQueries2D::_query_task_build_path_corridor(NavMeshPathQueryTask2D &p
 			navigation_polys[_bp_id].traveled_distance = 0;
 			least_cost_id = _bp_id;
 			reachable_end = nullptr;
+
+			// The search limits only apply to the search for the target. The new end polygon was found within them,
+			// so searching the way to it must not be cut off, or there would be no path at all.
+			path_search_max_reached = true;
 		} else {
 			// Pop the polygon with the lowest travel cost from the heap of traversable polygons.
 			least_cost_id = p_query_task.path_query_slot->poly_to_id[traversable_polys.pop()->poly];
