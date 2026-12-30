@@ -22,6 +22,10 @@ are explained at the end.
   helps games that load and free parts of their world while the player moves. In a test
   with 2,800 objects and groups of trees that are added and freed at 15 m/s, the busiest
   frame drew 937 shadow casters instead of 4,643. Without the cache, it was 1,379.
+- **The slowest frames are now faster than without the cache.** In a drive through a
+  village (Radeon RX 9070 XT, Direct3D 12, 1920x1080), 99% of the frames took less than
+  4.6 ms with cached shadows, compared to 5.6 ms with normal ones. In 4.8.1-f4, it was
+  7.1 ms with cached and 6.2 ms with normal shadows.
 
 This needs a third shadow texture in video memory, with the size of one split. That is
 8 MB with a shadow map size of 4096 and four splits. All shadows are still drawn in one
