@@ -17,10 +17,16 @@ are explained at the end.
   frames instead of happening in one. In a test with 6,000 objects and a camera that
   drives at 25 m/s, the busiest frame drew 865 shadow casters instead of 6,121. Objects
   that stop moving are added to the cache without drawing the others again.
+- **Changing the scene no longer redraws all cached sun shadows.** When a cached object is
+  moved, changed or removed, only the area that its shadow covered is drawn again. This
+  helps games that load and free parts of their world while the player moves. In a test
+  with 2,800 objects and groups of trees that are added and freed at 15 m/s, the busiest
+  frame drew 937 shadow casters instead of 4,643. Without the cache, it was 1,379.
 
 This needs a third shadow texture in video memory, with the size of one split. That is
-8 MB with a shadow map size of 4096 and four splits. When a cached object is moved or
-removed, its shadow still changes at once, so such a frame can still be slow.
+8 MB with a shadow map size of 4096 and four splits. All shadows are still drawn in one
+frame when the camera jumps to another place, or when so many objects change that most of
+a split is affected.
 
 ## 4.8.1-f4
 

@@ -30,11 +30,13 @@
 
 #pragma once
 
+#include "core/math/aabb.h"
 #include "core/math/basis.h"
 #include "core/math/plane.h"
 #include "core/math/projection.h"
 #include "core/math/rect2i.h"
 #include "core/math/transform_3d.h"
+#include "core/math/vector2.h"
 #include "core/templates/hashfuncs.h"
 #include "core/templates/local_vector.h"
 #include "core/templates/rid.h"
@@ -53,6 +55,10 @@
 /// several frames into a third texture, while the old window is still in use. This is called a *refresh*.
 /// There is one at a time. When it is complete, the third texture is copied to the cache.
 ///
+/// When an object in the cache is changed or removed, its shadow must be gone in the next frame. Only the cells
+/// that it covered are cleared then, and the other casters which overlap them are drawn again. This is called
+/// a *repair*. If too much of the cascade is affected, all of it is drawn anew.
+///
 /// This class has no knowledge of instances or of the graphics API. RendererSceneCull feeds it with
 /// the camera, the light and a summary of the casters, and the renderers carry out the returned Step.
 class DirectionalShadowCache {
@@ -64,7 +70,8 @@ public:
 		/// Not cached: clear the tile in the shadow atlas and draw all casters into it.
 		STEP_DISABLED,
 		/// Draw static casters into the cache, copy it to the atlas, then draw the other casters. The cache has
-		/// to be cleared first if Cascade::clear_required is set, otherwise casters are added to it.
+		/// to be cleared first if Cascade::clear_required is set. Otherwise casters are added to it, after
+		/// Cascade::clear_cells were cleared.
 		STEP_UPDATE,
 		/// Restore the parts of the atlas that are different from the cache, then draw the other casters.
 		STEP_COMPOSE,
@@ -75,17 +82,23 @@ public:
 	/// The parts of a cascade that some casters cover, as a grid of cells. This allows to restore only the
 	/// parts of the atlas where something was drawn on top of the cache.
 	struct CellMask {
-		static constexpr int SIZE = 32;
-		uint32_t rows[SIZE] = {}; // One bit for each cell. Row 0 is at the bottom, bit 0 at the left, in the view of the light.
+		static constexpr int SIZE = 64;
+		uint64_t rows[SIZE] = {}; // One bit for each cell. Row 0 is at the bottom, bit 0 at the left, in the view of the light.
 
 		void clear();
 		void set_all();
 		bool is_empty() const;
+		uint32_t get_count() const;
 		void merge(const CellMask &p_other);
 		/// Adds a rectangle, given from 0.0 to 1.0, and a border of one cell around it.
 		void add_rect(real_t p_min_x, real_t p_min_y, real_t p_max_x, real_t p_max_y);
+		/// Whether `add_rect()` would add a cell that is in the mask already.
+		bool overlaps_rect(real_t p_min_x, real_t p_min_y, real_t p_max_x, real_t p_max_y) const;
 		/// Returns rectangles that cover the mask in a texture of the given size. `p_flip_y` puts row 0 at the end.
 		void get_rects(const Size2i &p_texture_size, bool p_flip_y, LocalVector<Rect2i> &r_rects) const;
+
+	private:
+		static bool _get_range(real_t p_min_x, real_t p_min_y, real_t p_max_x, real_t p_max_y, uint64_t &r_bits, int &r_from_y, int &r_to_y);
 	};
 
 	/// Everything that determines the window of a cascade.
@@ -158,12 +171,14 @@ public:
 		uint64_t update_frame = 0; // When all of the contents were replaced.
 		uint64_t append_frame = 0; // When casters were added, or all of the contents were replaced.
 		CellMask changed_cells; // Where the atlas is different from the cache.
+		CellMask dirty_cells; // Where the cache may have shadows of casters that were changed or removed.
 
 		// The current frame.
 		bool bypassed = false;
 		bool update_required = false; // All static casters have to be drawn.
 		bool append_required = false; // The static casters which are not in the cache have to be added.
 		bool clear_required = false; // For STEP_UPDATE.
+		CellMask clear_cells; // For STEP_UPDATE without `clear_required`: what has to be cleared for a repair.
 		bool swap_required = false; // The result of a refresh has to be copied to the cache, before anything else is done.
 		CellMask restore_cells; // What has to be copied from the cache to the atlas.
 
@@ -190,6 +205,7 @@ public:
 		int cascade = -1; // -1 if there is no refresh.
 		Window window;
 		Contents contents;
+		CellMask dirty_cells; // Like Cascade::dirty_cells. They are repaired when the result is used.
 		uint64_t frame = 0; // Last frame in which this was worked on.
 
 		// The first frame only counts the casters. Then, each step draws those which have a draw key below
@@ -228,11 +244,23 @@ public:
 		real_t y_offset = 0.0;
 
 		_FORCE_INLINE_ void add_aabb(const Vector3 &p_center, const Vector3 &p_half_size, CellMask &r_cells) const {
-			const real_t x = x_vec.dot(p_center) + x_offset;
-			const real_t y = y_vec.dot(p_center) + y_offset;
-			const real_t extent_x = x_vec.abs().dot(p_half_size);
-			const real_t extent_y = y_vec.abs().dot(p_half_size);
-			r_cells.add_rect(x - extent_x, y - extent_y, x + extent_x, y + extent_y);
+			const Vector2 position = _get_position(p_center);
+			const Vector2 extent = _get_extent(p_half_size);
+			r_cells.add_rect(position.x - extent.x, position.y - extent.y, position.x + extent.x, position.y + extent.y);
+		}
+
+		_FORCE_INLINE_ bool overlaps_aabb(const Vector3 &p_center, const Vector3 &p_half_size, const CellMask &p_cells) const {
+			const Vector2 position = _get_position(p_center);
+			const Vector2 extent = _get_extent(p_half_size);
+			return p_cells.overlaps_rect(position.x - extent.x, position.y - extent.y, position.x + extent.x, position.y + extent.y);
+		}
+
+	private:
+		_FORCE_INLINE_ Vector2 _get_position(const Vector3 &p_center) const {
+			return Vector2(x_vec.dot(p_center) + x_offset, y_vec.dot(p_center) + y_offset);
+		}
+		_FORCE_INLINE_ Vector2 _get_extent(const Vector3 &p_half_size) const {
+			return Vector2(x_vec.abs().dot(p_half_size), y_vec.abs().dot(p_half_size));
 		}
 	};
 	static WindowProjection get_window_projection(const Window &p_window);
@@ -253,6 +281,8 @@ private:
 	static void _place_window(Window &r_window, const WindowRequest &p_request);
 	static real_t _get_used_margin(const Window &p_window, const WindowRequest &p_request);
 	static uint32_t _get_available_steps(const Cascade &p_cascade);
+	static bool _is_repair_possible(const CellMask &p_dirty_cells);
+	static void _remove_from_contents(Contents &r_contents, const Window &p_window, uint64_t &r_content_id, uint64_t p_change_id, const AABB &p_aabb, CellMask &r_dirty_cells);
 	void _start_contents(Cascade &r_cascade, uint64_t p_frame);
 	void _start_refresh(int p_cascade, const WindowRequest &p_request, uint32_t p_available_steps, uint64_t p_frame);
 	void _swap_refresh(Cascade &r_cascade, uint64_t p_frame);
@@ -272,11 +302,17 @@ public:
 	/// To be called when something other than the cached cascades was drawn to the atlas.
 	void atlas_overwritten();
 
+	/// To be called before a caster is changed or removed, with the content IDs it was marked with (two for each cascade,
+	/// see Cascade::content_slot) and with its change ID and bounds until now. Takes it out of the contents.
+	/// This is optional: if it is not done, all of the contents are drawn again when the caster is missed.
+	void remove_caster(uint64_t r_content_ids[MAX_CASCADES][2], uint64_t p_change_id, const AABB &p_aabb);
+
 	/// First step in a frame, before culling: places the window and decides whether it needs new contents.
 	/// If the result has `bypassed` set, the window must be used without the cache.
 	const Cascade &prepare_cascade(int p_cascade, const WindowRequest &p_request, uint64_t p_frame);
 	/// Second step in a frame, after culling. When this returns STEP_UPDATE, the caller has to mark the
-	/// casters it draws with `get_cascade().contents.id` and call `add_contents()`.
+	/// casters it draws with `get_cascade().contents.id` and call `add_contents()`. If Cascade::clear_cells is not
+	/// empty, it also has to draw all casters in the cache that overlap them, but without counting these again.
 	Step finish_cascade(int p_cascade, const CasterSummary &p_casters, uint64_t p_frame);
 	void add_contents(int p_cascade, uint64_t p_signature, uint32_t p_caster_count);
 

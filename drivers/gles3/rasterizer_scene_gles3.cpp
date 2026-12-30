@@ -2262,6 +2262,7 @@ void RasterizerSceneGLES3::_render_shadow_pass(RID p_light, RID p_shadow_atlas, 
 	float shadow_bias = 0.0;
 	bool reverse_cull = false;
 	bool needs_clear = false;
+	LocalVector<Rect2i> clear_rects; // If not all of it has to be cleared.
 
 	Projection light_projection;
 	Transform3D light_transform;
@@ -2319,6 +2320,10 @@ void RasterizerSceneGLES3::_render_shadow_pass(RID p_light, RID p_shadow_atlas, 
 		if (p_directional_target == DIRECTIONAL_SHADOW_TARGET_CACHE) {
 			shadow_fb = light_storage->directional_shadow_cache_get_fb();
 			needs_clear = p_directional_cache_data->cache_clear;
+			if (!needs_clear) {
+				// Remove the shadows of objects that were changed or removed.
+				p_directional_cache_data->cache_clear_cells.get_rects(atlas_rect.size, false, clear_rects);
+			}
 		} else if (p_directional_target == DIRECTIONAL_SHADOW_TARGET_REFRESH) {
 			const RenderShadowData::CacheRefresh &refresh = p_directional_cache_data->cache_refresh;
 			shadow_fb = light_storage->directional_shadow_refresh_get_fb(atlas_rect.size);
@@ -2477,6 +2482,13 @@ void RasterizerSceneGLES3::_render_shadow_pass(RID p_light, RID p_shadow_atlas, 
 		} else {
 			glClear(GL_DEPTH_BUFFER_BIT);
 		}
+	} else if (!clear_rects.is_empty()) {
+		glEnable(GL_SCISSOR_TEST);
+		for (const Rect2i &rect : clear_rects) {
+			glScissor(atlas_rect.position.x + rect.position.x, atlas_rect.position.y + rect.position.y, rect.size.x, rect.size.y);
+			glClear(GL_DEPTH_BUFFER_BIT);
+		}
+		glDisable(GL_SCISSOR_TEST);
 	}
 
 	uint64_t spec_constant_base_flags = SceneShaderGLES3::DISABLE_LIGHTMAP |

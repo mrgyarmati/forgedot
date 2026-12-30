@@ -220,6 +220,11 @@ public:
 			const Vector3 to(bounds[3], bounds[4], bounds[5]);
 			p_projection.add_aabb((from + to) * 0.5, (to - from) * 0.5, r_cells);
 		}
+		_FORCE_INLINE_ bool overlaps_shadow_cells(const DirectionalShadowCache::WindowProjection &p_projection, const DirectionalShadowCache::CellMask &p_cells) const {
+			const Vector3 from(bounds[0], bounds[1], bounds[2]);
+			const Vector3 to(bounds[3], bounds[4], bounds[5]);
+			return p_projection.overlaps_aabb((from + to) * 0.5, (to - from) * 0.5, p_cells);
+		}
 		_ALWAYS_INLINE_ bool in_frustum(const Frustum &p_frustum) const {
 			// This is not a full SAT check and the possibility of false positives exist,
 			// but the tradeoff vs performance is still very good.
@@ -929,6 +934,7 @@ public:
 		struct CachedCascade {
 			PagedArray<Instance *> static_instances; // All visible ones in the window.
 			PagedArray<RenderGeometryInstance *> uncached_instances; // Those of them that are not in the cache, but affect visible receivers.
+			PagedArray<RenderGeometryInstance *> repair_instances; // Casters in the cache which overlap the area of a repair, visible or not.
 			DirectionalShadowCache::CasterSummary casters;
 		} cached_cascades[DirectionalShadowCache::MAX_CASCADES];
 
@@ -959,6 +965,7 @@ public:
 			for (CachedCascade &cascade : cached_cascades) {
 				cascade.static_instances.clear();
 				cascade.uncached_instances.clear();
+				cascade.repair_instances.clear();
 				cascade.casters = DirectionalShadowCache::CasterSummary();
 			}
 			cache_refresh.instances.clear();
@@ -992,6 +999,7 @@ public:
 			for (CachedCascade &cascade : cached_cascades) {
 				cascade.static_instances.reset();
 				cascade.uncached_instances.reset();
+				cascade.repair_instances.reset();
 			}
 			cache_refresh.instances.reset();
 
@@ -1024,6 +1032,7 @@ public:
 			for (int i = 0; i < DirectionalShadowCache::MAX_CASCADES; i++) {
 				cached_cascades[i].static_instances.merge_unordered(p_cull_result.cached_cascades[i].static_instances);
 				cached_cascades[i].uncached_instances.merge_unordered(p_cull_result.cached_cascades[i].uncached_instances);
+				cached_cascades[i].repair_instances.merge_unordered(p_cull_result.cached_cascades[i].repair_instances);
 				cached_cascades[i].casters.append(p_cull_result.cached_cascades[i].casters);
 			}
 			cache_refresh.instances.merge_unordered(p_cull_result.cache_refresh.instances);
@@ -1057,6 +1066,7 @@ public:
 			for (CachedCascade &cascade : cached_cascades) {
 				cascade.static_instances.set_page_pool(p_instance_pool);
 				cascade.uncached_instances.set_page_pool(p_geometry_instance_pool);
+				cascade.repair_instances.set_page_pool(p_geometry_instance_pool);
 			}
 			cache_refresh.instances.set_page_pool(p_instance_pool);
 
@@ -1076,7 +1086,7 @@ public:
 	RendererSceneRender::RenderShadowData render_shadow_data[MAX_UPDATE_SHADOWS];
 	uint32_t max_shadows_used = 0;
 
-	DirectionalShadowCache directional_shadow_cache;
+	mutable DirectionalShadowCache directional_shadow_cache; // Mutable because instances are updated in const functions.
 	uint64_t directional_shadow_cache_atlas_version = 0;
 
 	RendererSceneRender::RenderSDFGIData render_sdfgi_data[SDFGI_MAX_CASCADES * SDFGI_MAX_REGIONS_PER_CASCADE];
@@ -1190,6 +1200,8 @@ public:
 			struct Cascade {
 				bool enabled = false; // If not, the cascade is drawn without the cache in this frame.
 				bool update_required = false;
+				bool repair_required = false; // Whether there are `dirty_cells`.
+				DirectionalShadowCache::CellMask dirty_cells;
 				uint64_t content_id = 0;
 				uint32_t content_slot = 0;
 				Frustum caster_frustum;

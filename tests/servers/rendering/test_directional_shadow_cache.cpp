@@ -264,14 +264,20 @@ struct FakeScene {
 		uint64_t change_id = 0;
 		uint32_t mesh = 0;
 		bool visible = true;
-		uint64_t content_ids[2] = {};
+		bool removed = false;
+		uint64_t content_ids[DirectionalShadowCache::MAX_CASCADES][2] = {};
 	};
 	LocalVector<Caster> casters;
 	uint64_t change_counter = 0;
 
 	DirectionalShadowCache cache;
-	HashMap<uint32_t, uint64_t> cache_texture; // The change IDs of the casters that were drawn.
-	HashMap<uint32_t, uint64_t> refresh_texture;
+	struct Shadow {
+		uint64_t change_id = 0; // Of the caster when it was drawn.
+		DirectionalShadowCache::CellMask cells; // Those of its cells that were not cleared since.
+	};
+	typedef HashMap<uint32_t, Shadow> Texture;
+	Texture cache_texture;
+	Texture refresh_texture;
 	uint64_t frame = 0;
 
 	// Results of the last frame.
@@ -280,7 +286,10 @@ struct FakeScene {
 	bool swapped = false;
 	int wrong_shadows = 0;
 
+	static constexpr real_t CASTER_SIZE = 4.0;
+
 	FakeScene(uint32_t p_count, uint32_t p_mesh_count, real_t p_extent) {
+		cache.acquire(viewport_a, 100, light_a, 1);
 		RandomPCG random(1);
 		casters.resize(p_count);
 		for (Caster &caster : casters) {
@@ -288,6 +297,50 @@ struct FakeScene {
 			caster.mesh = random.rand(p_mesh_count);
 			caster.change_id = ++change_counter;
 		}
+	}
+
+	void remove_from_cache(Caster &r_caster) {
+		const Vector3 size(CASTER_SIZE, CASTER_SIZE, CASTER_SIZE);
+		cache.remove_caster(r_caster.content_ids, r_caster.change_id, AABB(r_caster.position - size * 0.5, size));
+	}
+
+	void remove(uint32_t p_index) {
+		remove_from_cache(casters[p_index]);
+		casters[p_index].removed = true;
+	}
+
+	void move(uint32_t p_index, const Vector3 &p_position) {
+		Caster &caster = casters[p_index];
+		remove_from_cache(caster);
+		caster.position = p_position;
+		caster.change_id = ++change_counter;
+		caster.removed = false;
+	}
+
+	/// The cells of a caster in the shadow map, without the additional border.
+	static DirectionalShadowCache::CellMask get_covered_cells(const DirectionalShadowCache::Window &p_window, const Vector3 &p_position) {
+		// Another way than WindowProjection, to check that as well.
+		const Transform3D to_light = p_window.get_transform().affine_inverse();
+		const Projection projection = p_window.get_projection();
+		Rect2 rect;
+		for (int i = 0; i < 8; i++) {
+			const Vector3 corner = p_position + Vector3(i & 1 ? 0.5 : -0.5, i & 2 ? 0.5 : -0.5, i & 4 ? 0.5 : -0.5) * CASTER_SIZE;
+			const Vector3 clip = projection.xform(to_light.xform(corner));
+			const Vector2 point = Vector2(clip.x, clip.y) * 0.5 + Vector2(0.5, 0.5);
+			if (i == 0) {
+				rect.position = point;
+			} else {
+				rect.expand_to(point);
+			}
+		}
+		constexpr int SIZE = DirectionalShadowCache::CellMask::SIZE;
+		DirectionalShadowCache::CellMask cells;
+		for (int y = MAX((int)Math::floor(rect.position.y * SIZE), 0); y <= MIN((int)Math::floor(rect.get_end().y * SIZE), SIZE - 1); y++) {
+			for (int x = MAX((int)Math::floor(rect.position.x * SIZE), 0); x <= MIN((int)Math::floor(rect.get_end().x * SIZE), SIZE - 1); x++) {
+				cells.rows[y] |= uint64_t(1) << x;
+			}
+		}
+		return cells;
 	}
 
 	static bool is_inside(const DirectionalShadowCache::Window &p_window, const Vector3 &p_position) {
@@ -301,6 +354,13 @@ struct FakeScene {
 		return true;
 	}
 
+	static Shadow draw_shadow(const DirectionalShadowCache::Window &p_window, const Caster &p_caster) {
+		Shadow shadow;
+		shadow.change_id = p_caster.change_id;
+		shadow.cells = get_covered_cells(p_window, p_caster.position);
+		return shadow;
+	}
+
 	void draw(const DirectionalShadowCache::WindowRequest &p_request) {
 		frame++;
 		cache.prepare_cascade(0, p_request, frame);
@@ -312,12 +372,21 @@ struct FakeScene {
 		LocalVector<uint32_t> static_casters;
 		LocalVector<uint32_t> uncached_casters;
 		LocalVector<uint32_t> refresh_casters;
+		LocalVector<uint32_t> repair_casters;
+		const DirectionalShadowCache::WindowProjection projection = DirectionalShadowCache::get_window_projection(cascade);
 		for (uint32_t i = 0; i < casters.size(); i++) {
 			const Caster &caster = casters[i];
+			if (caster.removed) {
+				continue;
+			}
 			const uint64_t hash = DirectionalShadowCache::hash_change_id(caster.change_id);
 			if (is_inside(cascade, caster.position)) {
-				const bool is_cached = !cascade.update_required && caster.content_ids[cascade.content_slot] == cascade.contents.id;
+				const bool is_cached = !cascade.update_required && caster.content_ids[0][cascade.content_slot] == cascade.contents.id;
 				if (is_cached) {
+					const Vector3 half_size = Vector3(CASTER_SIZE, CASTER_SIZE, CASTER_SIZE) * 0.5;
+					if (projection.overlaps_aabb(caster.position, half_size, cascade.dirty_cells)) {
+						repair_casters.push_back(i);
+					}
 					summary.cached_signature += hash;
 					summary.cached_count++;
 					summary.hidden_count += !caster.visible;
@@ -333,7 +402,7 @@ struct FakeScene {
 			}
 			if (refresh.is_active() && is_inside(refresh.window, caster.position)) {
 				const uint32_t key = DirectionalShadowCache::get_draw_key(caster.mesh, i);
-				if (caster.content_ids[1 - cascade.content_slot] == refresh.contents.id) {
+				if (caster.content_ids[0][1 - cascade.content_slot] == refresh.contents.id) {
 					refresh_summary.drawn_signature += hash;
 					refresh_summary.drawn_count++;
 				} else if (caster.visible && refresh.is_counting()) {
@@ -353,13 +422,23 @@ struct FakeScene {
 		if (step == DirectionalShadowCache::STEP_UPDATE) {
 			if (cascade.clear_required) {
 				cache_texture.clear();
+			} else {
+				for (KeyValue<uint32_t, Shadow> &E : cache_texture) {
+					for (int y = 0; y < DirectionalShadowCache::CellMask::SIZE; y++) {
+						E.value.cells.rows[y] &= ~cascade.clear_cells.rows[y];
+					}
+				}
+				for (const uint32_t i : repair_casters) {
+					cache_texture[i] = draw_shadow(cascade, casters[i]);
+				}
+				drawn_count += repair_casters.size();
 			}
 			uint64_t signature = 0;
 			uint32_t count = 0;
 			for (const uint32_t i : static_casters) {
-				if (casters[i].content_ids[cascade.content_slot] != cascade.contents.id) {
-					casters[i].content_ids[cascade.content_slot] = cascade.contents.id;
-					cache_texture[i] = casters[i].change_id;
+				if (casters[i].content_ids[0][cascade.content_slot] != cascade.contents.id) {
+					casters[i].content_ids[0][cascade.content_slot] = cascade.contents.id;
+					cache_texture[i] = draw_shadow(cascade, casters[i]);
 					signature += DirectionalShadowCache::hash_change_id(casters[i].change_id);
 					count++;
 				}
@@ -374,25 +453,28 @@ struct FakeScene {
 			}
 			uint64_t signature = 0;
 			for (const uint32_t i : refresh_casters) {
-				casters[i].content_ids[1 - cascade.content_slot] = refresh.contents.id;
-				refresh_texture[i] = casters[i].change_id;
+				casters[i].content_ids[0][1 - cascade.content_slot] = refresh.contents.id;
+				refresh_texture[i] = draw_shadow(refresh.window, casters[i]);
 				signature += DirectionalShadowCache::hash_change_id(casters[i].change_id);
 			}
 			cache.add_refresh_contents(signature, refresh_casters.size());
 			drawn_count += refresh_casters.size();
 		}
 
-		// Every visible caster needs a shadow, and there must not be one of an earlier state.
-		HashMap<uint32_t, uint64_t> atlas(cache_texture);
+		// Every visible caster needs a complete shadow, and there must not be a part of one of an earlier state.
+		Texture atlas(cache_texture);
 		for (const uint32_t i : uncached_casters) {
-			atlas[i] = casters[i].change_id;
+			atlas[i] = draw_shadow(cascade, casters[i]);
 		}
 		wrong_shadows = 0;
 		for (const uint32_t i : static_casters) {
-			wrong_shadows += !atlas.has(i);
+			const DirectionalShadowCache::CellMask expected = get_covered_cells(cascade, casters[i].position);
+			const Texture::Iterator shadow = atlas.find(i);
+			wrong_shadows += !shadow || memcmp(expected.rows, shadow->value.cells.rows, sizeof(expected.rows)) != 0;
 		}
-		for (const KeyValue<uint32_t, uint64_t> &E : atlas) {
-			wrong_shadows += casters[E.key].change_id != E.value;
+		for (const KeyValue<uint32_t, Shadow> &E : atlas) {
+			const Caster &caster = casters[E.key];
+			wrong_shadows += (caster.removed || caster.change_id != E.value.change_id) && !E.value.cells.is_empty();
 		}
 	}
 };
@@ -530,6 +612,103 @@ TEST_CASE("[DirectionalShadowCache] Casters are added to the cache and removed f
 	CHECK(scene.step == DirectionalShadowCache::STEP_REUSE);
 }
 
+TEST_CASE("[DirectionalShadowCache] Only the surroundings of a removed caster are drawn again") {
+	FakeScene scene(4000, 200, 90.0);
+	scene.draw(make_request());
+	const uint32_t all = scene.drawn_count;
+	for (int i = 0; i < 3; i++) {
+		scene.draw(make_request());
+	}
+	REQUIRE(scene.step == DirectionalShadowCache::STEP_REUSE);
+
+	SUBCASE("Removed") {
+		scene.remove(7);
+		scene.draw(make_request());
+		CHECK(scene.step == DirectionalShadowCache::STEP_UPDATE);
+		CHECK_FALSE(scene.cache.get_cascade(0).clear_required);
+		CHECK(scene.wrong_shadows == 0);
+		CHECK(scene.drawn_count > 0);
+		CHECK(scene.drawn_count < all / 8);
+	}
+
+	SUBCASE("Moved") {
+		scene.move(7, Vector3(20, 0, 20));
+		scene.draw(make_request());
+		CHECK(scene.wrong_shadows == 0);
+		CHECK(scene.drawn_count < all / 8);
+	}
+
+	SUBCASE("Next to a caster that is out of its visibility range") {
+		scene.casters[8].visible = false;
+		scene.casters[8].position = scene.casters[7].position;
+		scene.cache.invalidate();
+		scene.casters[8].visible = true;
+		scene.draw(make_request());
+		scene.casters[8].visible = false;
+		scene.remove(7);
+		scene.draw(make_request());
+		scene.casters[8].visible = true;
+		scene.draw(make_request());
+		CHECK(scene.wrong_shadows == 0);
+	}
+
+	SUBCASE("Without notice") {
+		scene.casters[7].removed = true;
+		scene.draw(make_request());
+		CHECK(scene.cache.get_cascade(0).clear_required);
+		CHECK(scene.wrong_shadows == 0);
+	}
+
+	scene.draw(make_request());
+	CHECK(scene.step != DirectionalShadowCache::STEP_UPDATE);
+	CHECK(scene.wrong_shadows == 0);
+}
+
+TEST_CASE("[DirectionalShadowCache] Many removed casters are not worth a repair") {
+	FakeScene scene(4000, 200, 200.0);
+	scene.draw(make_request());
+	const Vector3 old_origin = scene.cache.get_cascade(0).origin;
+	for (int i = 0; i < 3500; i++) {
+		scene.remove(i);
+	}
+	const Vector3 camera(1, 0, 0);
+	scene.draw(make_request(camera));
+	CHECK(scene.cache.get_cascade(0).clear_required);
+	CHECK_MESSAGE(scene.cache.get_cascade(0).origin != old_origin, "The window can follow the camera, as its contents are new anyway.");
+	CHECK(scene.wrong_shadows == 0);
+	scene.draw(make_request(camera));
+	CHECK(scene.step != DirectionalShadowCache::STEP_UPDATE);
+	CHECK(scene.wrong_shadows == 0);
+}
+
+TEST_CASE("[DirectionalShadowCache] Casters are removed and added all the time while the camera moves") {
+	FakeScene scene(6000, 200, 300.0);
+	RandomPCG random(3);
+	scene.draw(make_request());
+	const uint32_t all = scene.drawn_count;
+	int wrong = 0;
+	int swaps = 0;
+	uint32_t max_drawn = 0;
+	for (int i = 1; i < 800; i++) {
+		if (i % 7 == 0) {
+			// Like a game that loads and frees parts of its world.
+			for (int j = 0; j < 5; j++) {
+				scene.remove(random.rand(scene.casters.size()));
+			}
+			for (int j = 0; j < 5; j++) {
+				scene.move(random.rand(scene.casters.size()), Vector3(random.random(-300.0, 300.0), 0, random.random(-300.0, 300.0)));
+			}
+		}
+		scene.draw(make_request(Vector3(i * 0.1, 0, 0)));
+		wrong += scene.wrong_shadows;
+		swaps += scene.swapped;
+		max_drawn = MAX(max_drawn, scene.drawn_count);
+	}
+	CHECK(wrong == 0);
+	CHECK(swaps > 5);
+	CHECK_MESSAGE(max_drawn < all / 3, "All casters must never be drawn in a single frame.");
+}
+
 TEST_CASE("[DirectionalShadowCache] A refresh of a cascade that is not used anymore") {
 	DirectionalShadowCache cache;
 	DirectionalShadowCache::RefreshSummary summary;
@@ -562,7 +741,7 @@ TEST_CASE("[DirectionalShadowCache] A refresh of a cascade that is not used anym
 TEST_CASE("[DirectionalShadowCache] Only changed cells are restored") {
 	DirectionalShadowCache cache;
 	run_frame(cache, 1, make_request(), make_casters(10));
-	CHECK(cache.get_cascade(0).restore_cells.rows[0] == UINT32_MAX);
+	CHECK(cache.get_cascade(0).restore_cells.rows[0] == UINT64_MAX);
 
 	DirectionalShadowCache::CasterSummary casters = make_casters(10);
 	casters.drawn_cells.add_rect(0.1, 0.1, 0.2, 0.2);
@@ -606,8 +785,8 @@ TEST_CASE("[DirectionalShadowCache] Cells") {
 				for (int x = 0; x < DirectionalShadowCache::CellMask::SIZE; x++) {
 					const int row = flip ? DirectionalShadowCache::CellMask::SIZE - 1 - y : y;
 					const int expected = (cells.rows[row] >> x) & 1;
-					for (int py = y * size.y / 32; py < (y + 1) * size.y / 32; py++) {
-						for (int px = x * size.x / 32; px < (x + 1) * size.x / 32; px++) {
+					for (int py = y * size.y / DirectionalShadowCache::CellMask::SIZE; py < (y + 1) * size.y / DirectionalShadowCache::CellMask::SIZE; py++) {
+						for (int px = x * size.x / DirectionalShadowCache::CellMask::SIZE; px < (x + 1) * size.x / DirectionalShadowCache::CellMask::SIZE; px++) {
 							wrong += covered[py * size.x + px] != expected;
 						}
 					}
@@ -615,6 +794,16 @@ TEST_CASE("[DirectionalShadowCache] Cells") {
 			}
 			CHECK(wrong == 0);
 		}
+	}
+
+	SUBCASE("Overlaps") {
+		cells.add_rect(0.5, 0.25, 0.6, 0.4);
+		CHECK(cells.get_count() > 0);
+		CHECK(cells.overlaps_rect(0.55, 0.3, 0.55, 0.3));
+		CHECK(cells.overlaps_rect(-1e30, -1e30, 1e30, 1e30));
+		CHECK_FALSE(cells.overlaps_rect(0.0, 0.3, 0.3, 0.3));
+		CHECK_FALSE(cells.overlaps_rect(0.55, 0.6, 0.55, 1.0));
+		CHECK_FALSE(cells.overlaps_rect(1.5, 0.3, 1.6, 0.3));
 	}
 
 	SUBCASE("Outside of the window and huge") {
@@ -629,7 +818,7 @@ TEST_CASE("[DirectionalShadowCache] Cells") {
 
 	SUBCASE("Many pieces are copied at once") {
 		for (int i = 0; i < DirectionalShadowCache::CellMask::SIZE; i++) {
-			cells.rows[i] = i % 2 ? 0x11111111 : 0x44444444;
+			cells.rows[i] = i % 2 ? 0x1111111111111111 : 0x4444444444444444;
 		}
 		cells.get_rects(Size2i(64, 64), false, rects);
 		REQUIRE(rects.size() == 1);
@@ -644,10 +833,10 @@ TEST_CASE("[DirectionalShadowCache] Cells") {
 		DirectionalShadowCache::get_window_projection(cascade).add_aabb(caster, Vector3(0.1, 0.1, 0.1), cells);
 
 		const Vector3 clip = cascade.get_projection().xform(cascade.get_transform().affine_inverse().xform(caster));
-		const int x = (clip.x * 0.5 + 0.5) * 32;
-		const int y = (clip.y * 0.5 + 0.5) * 32;
+		const int x = (clip.x * 0.5 + 0.5) * DirectionalShadowCache::CellMask::SIZE;
+		const int y = (clip.y * 0.5 + 0.5) * DirectionalShadowCache::CellMask::SIZE;
 		CHECK(((cells.rows[y] >> x) & 1) == 1);
-		CHECK(cells.rows[(y + 8) % 32] == 0);
+		CHECK(cells.rows[(y + 8) % DirectionalShadowCache::CellMask::SIZE] == 0);
 	}
 }
 

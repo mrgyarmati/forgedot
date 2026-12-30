@@ -291,6 +291,7 @@ public:
 		DirectionalShadowCache::CellMask cache_restore_cells; // To be copied from the cache to the atlas, unless this is STEP_REUSE.
 		PagedArray<RenderGeometryInstance *> cached_instances; // To be drawn into the cache if this is STEP_UPDATE.
 		bool cache_clear = false; // For STEP_UPDATE: whether the cache has to be cleared first.
+		DirectionalShadowCache::CellMask cache_clear_cells; // Otherwise, the parts of it that have to be cleared first.
 		bool cache_swap = false; // Whether to copy the refresh texture to the cache before all other steps.
 
 		// Contents for later that are drawn into the refresh texture, whatever `cache_step` is.

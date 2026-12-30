@@ -63,27 +63,40 @@ static constexpr uint64_t RELEASE_FRAMES = 120;
 
 // If more of a cascade than this has to be restored, or in more pieces, all of it is copied at once.
 static constexpr float MAX_PARTIAL_COPY_AREA = 0.6;
-static constexpr uint32_t MAX_PARTIAL_COPY_RECTS = 64;
+static constexpr uint32_t MAX_PARTIAL_COPY_RECTS = 128;
+
+// If more of a cascade than this has shadows of changed or removed casters, it is drawn anew instead of repaired.
+static constexpr float MAX_REPAIR_AREA = 0.6;
 
 void DirectionalShadowCache::CellMask::clear() {
-	for (uint32_t &row : rows) {
+	for (uint64_t &row : rows) {
 		row = 0;
 	}
 }
 
 void DirectionalShadowCache::CellMask::set_all() {
-	for (uint32_t &row : rows) {
-		row = UINT32_MAX;
+	for (uint64_t &row : rows) {
+		row = UINT64_MAX;
 	}
 }
 
 bool DirectionalShadowCache::CellMask::is_empty() const {
-	for (const uint32_t row : rows) {
+	for (const uint64_t row : rows) {
 		if (row != 0) {
 			return false;
 		}
 	}
 	return true;
+}
+
+uint32_t DirectionalShadowCache::CellMask::get_count() const {
+	uint32_t count = 0;
+	for (const uint64_t row : rows) {
+		for (uint64_t bits = row; bits != 0; bits &= bits - 1) {
+			count++;
+		}
+	}
+	return count;
 }
 
 void DirectionalShadowCache::CellMask::merge(const CellMask &p_other) {
@@ -92,7 +105,7 @@ void DirectionalShadowCache::CellMask::merge(const CellMask &p_other) {
 	}
 }
 
-void DirectionalShadowCache::CellMask::add_rect(real_t p_min_x, real_t p_min_y, real_t p_max_x, real_t p_max_y) {
+bool DirectionalShadowCache::CellMask::_get_range(real_t p_min_x, real_t p_min_y, real_t p_max_x, real_t p_max_y, uint64_t &r_bits, int &r_from_y, int &r_to_y) {
 	// Clamp before the conversion to integers, as AABBs can be huge. The border is for the size of texels
 	// and for vertices that a shader moves a bit out of the AABB.
 	const int from_x = (int)Math::floor(CLAMP(p_min_x, (real_t)-1.0, (real_t)2.0) * SIZE) - 1;
@@ -100,40 +113,59 @@ void DirectionalShadowCache::CellMask::add_rect(real_t p_min_x, real_t p_min_y, 
 	const int to_x = (int)Math::floor(CLAMP(p_max_x, (real_t)-1.0, (real_t)2.0) * SIZE) + 1;
 	const int to_y = (int)Math::floor(CLAMP(p_max_y, (real_t)-1.0, (real_t)2.0) * SIZE) + 1;
 	if (from_x >= SIZE || from_y >= SIZE || to_x < 0 || to_y < 0) {
-		return;
+		return false;
 	}
 
-	const uint32_t bits = (UINT32_MAX << MAX(from_x, 0)) & (UINT32_MAX >> (SIZE - 1 - MIN(to_x, SIZE - 1)));
-	for (int y = MAX(from_y, 0); y <= MIN(to_y, SIZE - 1); y++) {
-		rows[y] |= bits;
+	r_bits = (UINT64_MAX << MAX(from_x, 0)) & (UINT64_MAX >> (SIZE - 1 - MIN(to_x, SIZE - 1)));
+	r_from_y = MAX(from_y, 0);
+	r_to_y = MIN(to_y, SIZE - 1);
+	return true;
+}
+
+void DirectionalShadowCache::CellMask::add_rect(real_t p_min_x, real_t p_min_y, real_t p_max_x, real_t p_max_y) {
+	uint64_t bits;
+	int from_y, to_y;
+	if (_get_range(p_min_x, p_min_y, p_max_x, p_max_y, bits, from_y, to_y)) {
+		for (int y = from_y; y <= to_y; y++) {
+			rows[y] |= bits;
+		}
 	}
+}
+
+bool DirectionalShadowCache::CellMask::overlaps_rect(real_t p_min_x, real_t p_min_y, real_t p_max_x, real_t p_max_y) const {
+	uint64_t bits;
+	int from_y, to_y;
+	if (_get_range(p_min_x, p_min_y, p_max_x, p_max_y, bits, from_y, to_y)) {
+		for (int y = from_y; y <= to_y; y++) {
+			if (rows[y] & bits) {
+				return true;
+			}
+		}
+	}
+	return false;
 }
 
 void DirectionalShadowCache::CellMask::get_rects(const Size2i &p_texture_size, bool p_flip_y, LocalVector<Rect2i> &r_rects) const {
 	r_rects.clear();
 
-	uint32_t remaining[SIZE];
-	int cell_count = 0;
+	uint64_t remaining[SIZE];
 	for (int y = 0; y < SIZE; y++) {
 		remaining[y] = rows[p_flip_y ? SIZE - 1 - y : y];
-		for (uint32_t bits = remaining[y]; bits != 0; bits &= bits - 1) {
-			cell_count++;
-		}
 	}
 
-	if (cell_count <= SIZE * SIZE * MAX_PARTIAL_COPY_AREA) {
+	if (get_count() <= SIZE * SIZE * MAX_PARTIAL_COPY_AREA) {
 		for (int y = 0; y < SIZE; y++) {
 			while (remaining[y] != 0) {
 				// Take the first run of cells in this row, and extend it over the next rows.
 				int from_x = 0;
-				while (!(remaining[y] & (1u << from_x))) {
+				while (!(remaining[y] & (uint64_t(1) << from_x))) {
 					from_x++;
 				}
 				int to_x = from_x + 1;
-				while (to_x < SIZE && (remaining[y] & (1u << to_x))) {
+				while (to_x < SIZE && (remaining[y] & (uint64_t(1) << to_x))) {
 					to_x++;
 				}
-				const uint32_t bits = (UINT32_MAX << from_x) & (UINT32_MAX >> (SIZE - to_x));
+				const uint64_t bits = (UINT64_MAX << from_x) & (UINT64_MAX >> (SIZE - to_x));
 				int to_y = y;
 				while (to_y < SIZE && (remaining[to_y] & bits) == bits) {
 					remaining[to_y] &= ~bits;
@@ -241,9 +273,24 @@ uint32_t DirectionalShadowCache::_get_available_steps(const Cascade &p_cascade) 
 	return (uint32_t)CLAMP(frames - REFRESH_RESERVED_FRAMES, (real_t)0.0, (real_t)MAX_REFRESH_STEPS);
 }
 
+bool DirectionalShadowCache::_is_repair_possible(const CellMask &p_dirty_cells) {
+	return p_dirty_cells.get_count() <= CellMask::SIZE * CellMask::SIZE * MAX_REPAIR_AREA;
+}
+
+void DirectionalShadowCache::_remove_from_contents(Contents &r_contents, const Window &p_window, uint64_t &r_content_id, uint64_t p_change_id, const AABB &p_aabb, CellMask &r_dirty_cells) {
+	if (r_contents.id == 0 || r_content_id != r_contents.id) {
+		return;
+	}
+	r_content_id = 0;
+	r_contents.signature -= hash_change_id(p_change_id);
+	r_contents.caster_count--;
+	get_window_projection(p_window).add_aabb(p_aabb.get_center(), p_aabb.size * 0.5, r_dirty_cells);
+}
+
 void DirectionalShadowCache::_start_contents(Cascade &r_cascade, uint64_t p_frame) {
 	r_cascade.contents = Contents();
 	r_cascade.contents.id = ++content_id_counter;
+	r_cascade.dirty_cells.clear();
 	r_cascade.update_required = true;
 	r_cascade.append_required = false;
 	r_cascade.swap_required = false;
@@ -263,6 +310,7 @@ void DirectionalShadowCache::_start_refresh(int p_cascade, const WindowRequest &
 void DirectionalShadowCache::_swap_refresh(Cascade &r_cascade, uint64_t p_frame) {
 	static_cast<Window &>(r_cascade) = refresh.window;
 	r_cascade.contents = refresh.contents;
+	r_cascade.dirty_cells = refresh.dirty_cells;
 	r_cascade.content_slot = 1 - r_cascade.content_slot;
 	r_cascade.swap_required = true;
 	r_cascade.append_required = !refresh.is_complete();
@@ -319,6 +367,19 @@ void DirectionalShadowCache::atlas_overwritten() {
 	}
 }
 
+void DirectionalShadowCache::remove_caster(uint64_t r_content_ids[MAX_CASCADES][2], uint64_t p_change_id, const AABB &p_aabb) {
+	if (!active) {
+		return;
+	}
+	for (int i = 0; i < MAX_CASCADES; i++) {
+		Cascade &cascade = cascades[i];
+		_remove_from_contents(cascade.contents, cascade, r_content_ids[i][cascade.content_slot], p_change_id, p_aabb, cascade.dirty_cells);
+		if (refresh.cascade == i) {
+			_remove_from_contents(refresh.contents, refresh.window, r_content_ids[i][1 - cascade.content_slot], p_change_id, p_aabb, refresh.dirty_cells);
+		}
+	}
+}
+
 const DirectionalShadowCache::Cascade &DirectionalShadowCache::prepare_cascade(int p_cascade, const WindowRequest &p_request, uint64_t p_frame) {
 	Cascade &cascade = cascades[p_cascade];
 
@@ -336,12 +397,13 @@ const DirectionalShadowCache::Cascade &DirectionalShadowCache::prepare_cascade(i
 	cascade.clear_required = false;
 	cascade.swap_required = false;
 
-	bool move_window = used_margin > 1.0;
+	// When a repair is not worth it, all contents have to be new anyway.
+	bool move_window = used_margin > 1.0 || (cascade.contents.id != 0 && !_is_repair_possible(cascade.dirty_cells));
 	bool move_early = !cascade.bypassed && (used_margin > EARLY_UPDATE_THRESHOLD || cascade.refresh_requested);
 
 	if (refresh.cascade == p_cascade) {
 		const real_t refresh_used_margin = _get_used_margin(refresh.window, p_request);
-		if (cascade.bypassed || cascade.contents.id == 0 || refresh_used_margin > 1.0) {
+		if (cascade.bypassed || cascade.contents.id == 0 || refresh_used_margin > 1.0 || !_is_repair_possible(refresh.dirty_cells)) {
 			refresh = Refresh();
 		} else if (refresh.is_complete() || (move_window && refresh.step > 0)) {
 			// If the refresh is needed before it is complete, the rest is drawn in this frame.
@@ -378,6 +440,8 @@ const DirectionalShadowCache::Cascade &DirectionalShadowCache::prepare_cascade(i
 		cascade.changed_cells.set_all();
 	} else if (cascade.contents.id == 0) {
 		_start_contents(cascade, p_frame);
+	} else if (!cascade.dirty_cells.is_empty()) {
+		cascade.append_required = true;
 	}
 
 	return cascade;
@@ -392,7 +456,7 @@ DirectionalShadowCache::Step DirectionalShadowCache::finish_cascade(int p_cascad
 
 	if (!cascade.update_required) {
 		if (p_casters.cached_signature != cascade.contents.signature || p_casters.cached_count != cascade.contents.caster_count) {
-			// A caster in the cache was changed, removed or hidden: its shadow must not stay.
+			// A caster in the cache was changed or is not found anymore: its shadow must not stay.
 			_start_contents(cascade, p_frame);
 			if (refresh.cascade == p_cascade) {
 				refresh = Refresh(); // Most likely it has the same caster.
@@ -433,6 +497,8 @@ DirectionalShadowCache::Step DirectionalShadowCache::finish_cascade(int p_cascad
 		cascade.append_frame = p_frame;
 		last_update_frame = p_frame;
 		cascade.clear_required = cascade.update_required;
+		cascade.clear_cells = cascade.dirty_cells; // Empty if all of the contents are new.
+		cascade.dirty_cells.clear();
 		// All casters that are static are in the cache now, but it costs little to restore some more cells
 		// than necessary in the next frame.
 		cascade.restore_cells.set_all();

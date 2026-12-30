@@ -23,7 +23,8 @@
 			The cached area surrounds the camera, so that the camera can turn and move without an update. This has the following consequences:
 			- Shadows are about 25% less detailed at the same shadow map size. Increase [member ProjectSettings.rendering/lights_and_shadows/directional_shadow/size] if this is visible.
 			- A second texture with the size of the directional shadow map is needed in video memory, and one with the size of a single split.
-			- When the camera or the light has moved far enough, the shadows in a split have to be drawn again. This is spread over up to 16 frames. If the time does not suffice, for example because the camera is moved to another place or a cached object is changed, all of them are drawn in a single frame, which can cost more than a frame without the cache.
+			- When the camera or the light has moved far enough, the shadows in a split have to be drawn again. This is spread over up to 16 frames. If the time does not suffice, for example because the camera is moved to another place, all of them are drawn in a single frame, which can cost more than a frame without the cache.
+			- When a cached object is moved, changed or removed, only the area around its shadow is drawn again. This is cheap for a few small objects, but not for objects that cover a large part of a split.
 			The cache is only used by one light and in one viewport at a time. If there are several candidates, the largest viewport is preferred. Reflection probes and cameras with an orthogonal projection do not use it.
 			[b]Note:[/b] Some changes are not detected, and only become visible in the shadow at the next update: changed shader parameters and textures of materials, shaders which depend on the camera or on global shader parameters, and [MultiMesh] buffers that are written on the GPU. Change any property of the instance, such as its transform, to have its shadow updated.
 		</member>

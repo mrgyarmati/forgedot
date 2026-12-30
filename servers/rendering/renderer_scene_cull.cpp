@@ -577,6 +577,7 @@ void RendererSceneCull::_instance_queue_update(Instance *p_instance, bool p_upda
 void RendererSceneCull::_instance_mark_shadow_changed(Instance *p_instance) const {
 	const uint64_t frame = RSG::rasterizer->get_frame_number();
 
+	directional_shadow_cache.remove_caster(p_instance->shadow_cache_content_ids, p_instance->shadow_change_id, p_instance->transformed_aabb);
 	p_instance->shadow_change_id = ++shadow_change_counter;
 
 	if (frame >= p_instance->shadow_static_frame) {
@@ -1967,6 +1968,8 @@ void RendererSceneCull::_unpair_instance(Instance *p_instance) {
 		return; //nothing to do
 	}
 
+	directional_shadow_cache.remove_caster(p_instance->shadow_cache_content_ids, p_instance->shadow_change_id, p_instance->transformed_aabb);
+
 	while (p_instance->pairs.first()) {
 		InstancePair *pair = p_instance->pairs.first()->self();
 		Instance *other_instance = p_instance == pair->a ? pair->b : pair->a;
@@ -2479,6 +2482,8 @@ void RendererSceneCull::_light_instance_setup_directional_shadow_cache(int p_sha
 
 		cull.shadow_cache.cascades[i].enabled = !cached.bypassed;
 		cull.shadow_cache.cascades[i].update_required = cached.update_required;
+		cull.shadow_cache.cascades[i].repair_required = !cached.dirty_cells.is_empty();
+		cull.shadow_cache.cascades[i].dirty_cells = cached.dirty_cells;
 		cull.shadow_cache.cascades[i].content_id = cached.contents.id;
 		cull.shadow_cache.cascades[i].content_slot = cached.content_slot;
 		cull.shadow_cache.cascades[i].caster_frustum = _get_shadow_caster_frustum(cached);
@@ -2503,10 +2508,16 @@ void RendererSceneCull::_finish_directional_shadow_cache_cascade(int p_cascade, 
 	const DirectionalShadowCache::Cascade &cascade = directional_shadow_cache.get_cascade(p_cascade);
 	r_shadow_data.cache_restore_cells = cascade.restore_cells;
 	r_shadow_data.cache_clear = cascade.clear_required;
+	r_shadow_data.cache_clear_cells = cascade.clear_cells;
 	r_shadow_data.cache_swap = cascade.swap_required;
 	if (r_shadow_data.cache_step != DirectionalShadowCache::STEP_UPDATE) {
 		r_shadow_data.instances.merge_unordered(result.uncached_instances);
 		return;
+	}
+
+	if (!cascade.clear_required) {
+		// These are in the cache already, but a part of their shadows is going to be cleared.
+		r_shadow_data.cached_instances.merge_unordered(result.repair_instances);
 	}
 
 	const uint64_t content_id = cascade.contents.id;
@@ -3138,6 +3149,9 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 						result.casters.cached_signature += DirectionalShadowCache::hash_change_id(instance->shadow_change_id);
 						result.casters.cached_count++;
 						result.casters.hidden_count += is_visible ? 0 : 1;
+						if (cascade.repair_required && cull_data.scenario->instance_aabbs[i].overlaps_shadow_cells(cascade.projection, cascade.dirty_cells)) {
+							result.repair_instances.push_back(idata.instance_geometry);
+						}
 					}
 					if (is_visible) {
 						result.casters.static_count++;

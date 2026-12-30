@@ -1648,6 +1648,14 @@ void RenderForwardMobile::_render_shadow_pass(RID p_light, RID p_shadow_atlas, i
 				return;
 			}
 			if (p_directional_cache_data->cache_step == DirectionalShadowCache::STEP_UPDATE) {
+				if (!p_directional_cache_data->cache_clear) {
+					//remove the shadows of objects that were changed or removed
+					p_directional_cache_data->cache_clear_cells.get_rects(atlas_rect.size, false, copy_depth_rects);
+					for (Rect2i &rect : copy_depth_rects) {
+						rect.position += atlas_rect.position;
+					}
+					copy_effects->clear_depth_rects(light_storage->directional_shadow_cache_get_fb(), atlas_rect, copy_depth_rects);
+				}
 				//render static objects to the cache
 				_render_shadow_append(light_storage->directional_shadow_cache_get_fb(), p_directional_cache_data->cached_instances, light_projection, light_transform, zfar, 0, 0, using_dual_paraboloid, using_dual_paraboloid_flip, use_pancake, p_lod_distance_multiplier, p_screen_mesh_lod_threshold, atlas_rect, flip_y, p_directional_cache_data->cache_clear, p_open_pass, p_close_pass, p_render_info, p_main_cam_transform);
 			}
