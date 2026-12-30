@@ -308,10 +308,16 @@ private:
 		GLuint cache_depth = 0;
 		GLuint cache_fbo = 0;
 
+		// The size of one cascade, for contents that will be copied to the cache later.
+		GLuint refresh_depth = 0;
+		GLuint refresh_fbo = 0;
+		Size2i refresh_size;
+
 		uint64_t version = 1;
 	} directional_shadow;
 
 	void _free_directional_shadow_cache();
+	void _free_directional_shadow_refresh();
 
 public:
 	static LightStorage *get_singleton();
@@ -941,6 +947,9 @@ public:
 	_FORCE_INLINE_ GLuint directional_shadow_cache_get_fb() {
 		return directional_shadow.cache_fbo;
 	}
+
+	/// Creates the texture if necessary. Its contents are lost when the size changes.
+	GLuint directional_shadow_refresh_get_fb(const Size2i &p_size);
 
 	_FORCE_INLINE_ void directional_shadow_increase_current_light() {
 		directional_shadow.current_light++;

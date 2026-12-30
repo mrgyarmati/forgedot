@@ -162,16 +162,18 @@ CopyEffects::CopyEffects(BitField<RasterEffects> p_raster_effects) {
 		// Initialize depth copy
 		Vector<String> copy_modes;
 		copy_modes.push_back("\n");
+		copy_modes.push_back("\n#define MODE_CLEAR\n");
 
 		copy_depth.shader.initialize(copy_modes);
 
 		copy_depth.shader_version = copy_depth.shader.version_create();
-		RID shader = copy_depth.shader.version_get_shader(copy_depth.shader_version, 0);
 		RD::PipelineDepthStencilState dss;
 		dss.enable_depth_test = true;
 		dss.depth_compare_operator = RD::COMPARE_OP_ALWAYS;
 		dss.enable_depth_write = true;
-		copy_depth.pipeline.setup(shader, RD::RENDER_PRIMITIVE_TRIANGLES, RD::PipelineRasterizationState(), RD::PipelineMultisampleState(), dss, RD::PipelineColorBlendState(), 0);
+		for (int i = 0; i < COPY_DEPTH_MODE_MAX; i++) {
+			copy_depth.pipelines[i].setup(copy_depth.shader.version_get_shader(copy_depth.shader_version, i), RD::RENDER_PRIMITIVE_TRIANGLES, RD::PipelineRasterizationState(), RD::PipelineMultisampleState(), dss, RD::PipelineColorBlendState(), 0);
+		}
 	}
 
 	{
@@ -1133,7 +1135,15 @@ void CopyEffects::copy_cubemap_to_dp(RID p_source_rd_texture, RID p_dst_framebuf
 	RD::get_singleton()->draw_list_end();
 }
 
-void CopyEffects::copy_depth_rects(RID p_source_rd_texture, RID p_dst_framebuffer, const Rect2i &p_region, const LocalVector<Rect2i> &p_rects) {
+void CopyEffects::copy_depth_rects(RID p_source_rd_texture, RID p_dst_framebuffer, const Rect2i &p_region, const LocalVector<Rect2i> &p_rects, const Point2i &p_source_offset) {
+	_draw_depth_rects(COPY_DEPTH_MODE_COPY, p_source_rd_texture, p_dst_framebuffer, p_region, p_rects, p_source_offset);
+}
+
+void CopyEffects::clear_depth_rects(RID p_dst_framebuffer, const Rect2i &p_region, const LocalVector<Rect2i> &p_rects) {
+	_draw_depth_rects(COPY_DEPTH_MODE_CLEAR, RID(), p_dst_framebuffer, p_region, p_rects, Point2i());
+}
+
+void CopyEffects::_draw_depth_rects(CopyDepthMode p_mode, RID p_source_rd_texture, RID p_dst_framebuffer, const Rect2i &p_region, const LocalVector<Rect2i> &p_rects, const Point2i &p_source_offset) {
 	if (p_rects.is_empty()) {
 		return;
 	}
@@ -1143,23 +1153,26 @@ void CopyEffects::copy_depth_rects(RID p_source_rd_texture, RID p_dst_framebuffe
 	MaterialStorage *material_storage = MaterialStorage::get_singleton();
 	ERR_FAIL_NULL(material_storage);
 
-	RID default_sampler = material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
-	RD::Uniform u_source_rd_texture(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>({ default_sampler, p_source_rd_texture }));
-
-	RID shader = copy_depth.shader.version_get_shader(copy_depth.shader_version, 0);
+	RID shader = copy_depth.shader.version_get_shader(copy_depth.shader_version, p_mode);
 	ERR_FAIL_COND(shader.is_null());
 
 	// The previous contents do not have to be loaded if all of them are replaced.
 	const bool copy_all = p_rects.size() == 1 && p_rects[0] == p_region;
 	RD::DrawListID draw_list = RD::get_singleton()->draw_list_begin(p_dst_framebuffer, copy_all ? RD::DRAW_CLEAR_DEPTH : RD::DRAW_DEFAULT_ALL, Vector<Color>(), 0.0f, 0, p_region);
-	RD::get_singleton()->draw_list_bind_render_pipeline(draw_list, copy_depth.pipeline.get_render_pipeline(RD::INVALID_ID, RD::get_singleton()->framebuffer_get_format(p_dst_framebuffer)));
-	RD::get_singleton()->draw_list_bind_uniform_set(draw_list, uniform_set_cache->get_cache(shader, 0, u_source_rd_texture), 0);
+	RD::get_singleton()->draw_list_bind_render_pipeline(draw_list, copy_depth.pipelines[p_mode].get_render_pipeline(RD::INVALID_ID, RD::get_singleton()->framebuffer_get_format(p_dst_framebuffer)));
+	if (p_mode == COPY_DEPTH_MODE_COPY) {
+		RID default_sampler = material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
+		RD::Uniform u_source_rd_texture(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>({ default_sampler, p_source_rd_texture }));
+		RD::get_singleton()->draw_list_bind_uniform_set(draw_list, uniform_set_cache->get_cache(shader, 0, u_source_rd_texture), 0);
+	}
 	for (const Rect2i &rect : p_rects) {
-		CopyDepthPushConstant push_constant;
+		CopyDepthPushConstant push_constant = {};
 		push_constant.rect[0] = float(rect.position.x - p_region.position.x) / p_region.size.x;
 		push_constant.rect[1] = float(rect.position.y - p_region.position.y) / p_region.size.y;
 		push_constant.rect[2] = float(rect.size.x) / p_region.size.x;
 		push_constant.rect[3] = float(rect.size.y) / p_region.size.y;
+		push_constant.source_offset[0] = p_source_offset.x;
+		push_constant.source_offset[1] = p_source_offset.y;
 		RD::get_singleton()->draw_list_set_push_constant(draw_list, &push_constant, sizeof(CopyDepthPushConstant));
 		RD::get_singleton()->draw_list_draw(draw_list, false, 1u, 6u);
 	}

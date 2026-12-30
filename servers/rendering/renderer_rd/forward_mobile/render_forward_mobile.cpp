@@ -1635,12 +1635,29 @@ void RenderForwardMobile::_render_shadow_pass(RID p_light, RID p_shadow_atlas, i
 		LocalVector<Rect2i> copy_depth_rects;
 
 		if (p_directional_cache_data && p_directional_cache_data->cache_step != DirectionalShadowCache::STEP_DISABLED) {
+			if (p_directional_cache_data->cache_swap && light_storage->directional_shadow_refresh_get_texture().is_valid()) {
+				//the refresh is complete, use its result from now on
+				copy_effects->copy_depth_rects(light_storage->directional_shadow_refresh_get_texture(), light_storage->directional_shadow_cache_get_fb(), atlas_rect, { atlas_rect }, -atlas_rect.position);
+			}
+			if (p_directional_cache_data->cache_refresh.active) {
+				//render some of the static objects for a later frame
+				const RenderShadowData::CacheRefresh &refresh = p_directional_cache_data->cache_refresh;
+				_render_shadow_append(light_storage->directional_shadow_refresh_get_fb(atlas_rect.size), refresh.instances, refresh.projection, refresh.transform, zfar, 0, 0, using_dual_paraboloid, using_dual_paraboloid_flip, use_pancake, p_lod_distance_multiplier, p_screen_mesh_lod_threshold, Rect2i(Point2i(), atlas_rect.size), flip_y, refresh.clear, p_open_pass, p_close_pass, p_render_info, p_main_cam_transform);
+			}
 			if (p_directional_cache_data->cache_step == DirectionalShadowCache::STEP_REUSE) {
 				return;
 			}
 			if (p_directional_cache_data->cache_step == DirectionalShadowCache::STEP_UPDATE) {
+				if (!p_directional_cache_data->cache_clear) {
+					//remove the shadows of objects that were changed or removed
+					p_directional_cache_data->cache_clear_cells.get_rects(atlas_rect.size, false, copy_depth_rects);
+					for (Rect2i &rect : copy_depth_rects) {
+						rect.position += atlas_rect.position;
+					}
+					copy_effects->clear_depth_rects(light_storage->directional_shadow_cache_get_fb(), atlas_rect, copy_depth_rects);
+				}
 				//render static objects to the cache
-				_render_shadow_append(light_storage->directional_shadow_cache_get_fb(), p_directional_cache_data->cached_instances, light_projection, light_transform, zfar, 0, 0, using_dual_paraboloid, using_dual_paraboloid_flip, use_pancake, p_lod_distance_multiplier, p_screen_mesh_lod_threshold, atlas_rect, flip_y, true, p_open_pass, p_close_pass, p_render_info, p_main_cam_transform);
+				_render_shadow_append(light_storage->directional_shadow_cache_get_fb(), p_directional_cache_data->cached_instances, light_projection, light_transform, zfar, 0, 0, using_dual_paraboloid, using_dual_paraboloid_flip, use_pancake, p_lod_distance_multiplier, p_screen_mesh_lod_threshold, atlas_rect, flip_y, p_directional_cache_data->cache_clear, p_open_pass, p_close_pass, p_render_info, p_main_cam_transform);
 			}
 			copy_depth_from = light_storage->directional_shadow_cache_get_texture();
 			p_directional_cache_data->cache_restore_cells.get_rects(atlas_rect.size, false, copy_depth_rects);

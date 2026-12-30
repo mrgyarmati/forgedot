@@ -2250,7 +2250,7 @@ void RasterizerSceneGLES3::_render_shadows(const RenderDataGLES3 *p_render_data,
 	}
 }
 
-void RasterizerSceneGLES3::_render_shadow_pass(RID p_light, RID p_shadow_atlas, int p_pass, const PagedArray<RenderGeometryInstance *> &p_instances, float p_lod_distance_multiplier, float p_screen_mesh_lod_threshold, RenderingServerTypes::RenderInfo *p_render_info, const Size2i &p_viewport_size, const Transform3D &p_main_cam_transform, bool p_clear_directional, const RenderShadowData *p_directional_cache_data, bool p_render_to_directional_cache) {
+void RasterizerSceneGLES3::_render_shadow_pass(RID p_light, RID p_shadow_atlas, int p_pass, const PagedArray<RenderGeometryInstance *> &p_instances, float p_lod_distance_multiplier, float p_screen_mesh_lod_threshold, RenderingServerTypes::RenderInfo *p_render_info, const Size2i &p_viewport_size, const Transform3D &p_main_cam_transform, bool p_clear_directional, const RenderShadowData *p_directional_cache_data, DirectionalShadowTarget p_directional_target) {
 	GLES3::LightStorage *light_storage = GLES3::LightStorage::get_singleton();
 
 	ERR_FAIL_COND(!light_storage->owns_light_instance(p_light));
@@ -2262,6 +2262,7 @@ void RasterizerSceneGLES3::_render_shadow_pass(RID p_light, RID p_shadow_atlas, 
 	float shadow_bias = 0.0;
 	bool reverse_cull = false;
 	bool needs_clear = false;
+	LocalVector<Rect2i> clear_rects; // If not all of it has to be cleared.
 
 	Projection light_projection;
 	Transform3D light_transform;
@@ -2316,16 +2317,41 @@ void RasterizerSceneGLES3::_render_shadow_pass(RID p_light, RID p_shadow_atlas, 
 		float bias_scale = light_storage->light_instance_get_shadow_bias_scale(p_light, p_pass);
 		shadow_bias = light_storage->light_get_param(base, RSE::LIGHT_PARAM_SHADOW_BIAS) / 100.0 * bias_scale;
 
-		if (p_render_to_directional_cache) {
+		if (p_directional_target == DIRECTIONAL_SHADOW_TARGET_CACHE) {
 			shadow_fb = light_storage->directional_shadow_cache_get_fb();
-			needs_clear = true;
+			needs_clear = p_directional_cache_data->cache_clear;
+			if (!needs_clear) {
+				// Remove the shadows of objects that were changed or removed.
+				p_directional_cache_data->cache_clear_cells.get_rects(atlas_rect.size, false, clear_rects);
+			}
+		} else if (p_directional_target == DIRECTIONAL_SHADOW_TARGET_REFRESH) {
+			const RenderShadowData::CacheRefresh &refresh = p_directional_cache_data->cache_refresh;
+			shadow_fb = light_storage->directional_shadow_refresh_get_fb(atlas_rect.size);
+			atlas_rect.position = Point2i();
+			light_projection = refresh.projection;
+			light_transform = refresh.transform;
+			shadow_bias = light_storage->light_get_param(base, RSE::LIGHT_PARAM_SHADOW_BIAS) / 100.0 * refresh.depth_range;
+			needs_clear = refresh.clear;
 		} else if (p_directional_cache_data && p_directional_cache_data->cache_step != DirectionalShadowCache::STEP_DISABLED) {
+			if (p_directional_cache_data->cache_swap) {
+				// The refresh is complete, use its result from now on.
+				const Point2i to = atlas_rect.get_end();
+				glDisable(GL_SCISSOR_TEST);
+				glBindFramebuffer(GL_READ_FRAMEBUFFER, light_storage->directional_shadow_refresh_get_fb(atlas_rect.size));
+				glBindFramebuffer(GL_DRAW_FRAMEBUFFER, light_storage->directional_shadow_cache_get_fb());
+				glBlitFramebuffer(0, 0, atlas_rect.size.x, atlas_rect.size.y, atlas_rect.position.x, atlas_rect.position.y, to.x, to.y, GL_DEPTH_BUFFER_BIT, GL_NEAREST);
+				glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
+			}
+			if (p_directional_cache_data->cache_refresh.active) {
+				// Render some of the static objects for a later frame.
+				_render_shadow_pass(p_light, p_shadow_atlas, p_pass, p_directional_cache_data->cache_refresh.instances, p_lod_distance_multiplier, p_screen_mesh_lod_threshold, p_render_info, p_viewport_size, p_main_cam_transform, false, p_directional_cache_data, DIRECTIONAL_SHADOW_TARGET_REFRESH);
+			}
 			if (p_directional_cache_data->cache_step == DirectionalShadowCache::STEP_REUSE) {
 				return;
 			}
 			if (p_directional_cache_data->cache_step == DirectionalShadowCache::STEP_UPDATE) {
 				// Render static objects to the cache.
-				_render_shadow_pass(p_light, p_shadow_atlas, p_pass, p_directional_cache_data->cached_instances, p_lod_distance_multiplier, p_screen_mesh_lod_threshold, p_render_info, p_viewport_size, p_main_cam_transform, true, nullptr, true);
+				_render_shadow_pass(p_light, p_shadow_atlas, p_pass, p_directional_cache_data->cached_instances, p_lod_distance_multiplier, p_screen_mesh_lod_threshold, p_render_info, p_viewport_size, p_main_cam_transform, false, p_directional_cache_data, DIRECTIONAL_SHADOW_TARGET_CACHE);
 			}
 
 			LocalVector<Rect2i> restore_rects;
@@ -2456,6 +2482,13 @@ void RasterizerSceneGLES3::_render_shadow_pass(RID p_light, RID p_shadow_atlas, 
 		} else {
 			glClear(GL_DEPTH_BUFFER_BIT);
 		}
+	} else if (!clear_rects.is_empty()) {
+		glEnable(GL_SCISSOR_TEST);
+		for (const Rect2i &rect : clear_rects) {
+			glScissor(atlas_rect.position.x + rect.position.x, atlas_rect.position.y + rect.position.y, rect.size.x, rect.size.y);
+			glClear(GL_DEPTH_BUFFER_BIT);
+		}
+		glDisable(GL_SCISSOR_TEST);
 	}
 
 	uint64_t spec_constant_base_flags = SceneShaderGLES3::DISABLE_LIGHTMAP |

@@ -220,6 +220,11 @@ public:
 			const Vector3 to(bounds[3], bounds[4], bounds[5]);
 			p_projection.add_aabb((from + to) * 0.5, (to - from) * 0.5, r_cells);
 		}
+		_FORCE_INLINE_ bool overlaps_shadow_cells(const DirectionalShadowCache::WindowProjection &p_projection, const DirectionalShadowCache::CellMask &p_cells) const {
+			const Vector3 from(bounds[0], bounds[1], bounds[2]);
+			const Vector3 to(bounds[3], bounds[4], bounds[5]);
+			return p_projection.overlaps_aabb((from + to) * 0.5, (to - from) * 0.5, p_cells);
+		}
 		_ALWAYS_INLINE_ bool in_frustum(const Frustum &p_frustum) const {
 			// This is not a full SAT check and the possibility of false positives exist,
 			// but the tradeoff vs performance is still very good.
@@ -497,7 +502,7 @@ public:
 		uint64_t shadow_change_id = 0; // Unique for each change of anything that can affect the shadow.
 		uint64_t shadow_static_frame = UINT64_MAX; // From this frame on, the instance is seen as static.
 		uint32_t shadow_static_delay = SHADOW_STATIC_DELAY_MIN;
-		uint64_t shadow_cache_content_ids[DirectionalShadowCache::MAX_CASCADES] = {}; // The last cache contents that this instance was drawn to.
+		uint64_t shadow_cache_content_ids[DirectionalShadowCache::MAX_CASCADES][2] = {}; // The last cache contents that this instance was drawn to, see DirectionalShadowCache::Cascade::content_slot.
 
 		InstanceBaseData *base_data = nullptr;
 
@@ -929,8 +934,14 @@ public:
 		struct CachedCascade {
 			PagedArray<Instance *> static_instances; // All visible ones in the window.
 			PagedArray<RenderGeometryInstance *> uncached_instances; // Those of them that are not in the cache, but affect visible receivers.
+			PagedArray<RenderGeometryInstance *> repair_instances; // Casters in the cache which overlap the area of a repair, visible or not.
 			DirectionalShadowCache::CasterSummary casters;
 		} cached_cascades[DirectionalShadowCache::MAX_CASCADES];
+
+		struct CacheRefresh {
+			PagedArray<Instance *> instances; // To be drawn in this frame.
+			DirectionalShadowCache::RefreshSummary casters;
+		} cache_refresh;
 
 		PagedArray<RenderGeometryInstance *> sdfgi_region_geometry_instances[SDFGI_MAX_CASCADES * SDFGI_MAX_REGIONS_PER_CASCADE];
 		PagedArray<RID> sdfgi_cascade_lights[SDFGI_MAX_CASCADES];
@@ -954,8 +965,11 @@ public:
 			for (CachedCascade &cascade : cached_cascades) {
 				cascade.static_instances.clear();
 				cascade.uncached_instances.clear();
+				cascade.repair_instances.clear();
 				cascade.casters = DirectionalShadowCache::CasterSummary();
 			}
+			cache_refresh.instances.clear();
+			cache_refresh.casters.clear();
 
 			for (int i = 0; i < SDFGI_MAX_CASCADES * SDFGI_MAX_REGIONS_PER_CASCADE; i++) {
 				sdfgi_region_geometry_instances[i].clear();
@@ -985,7 +999,9 @@ public:
 			for (CachedCascade &cascade : cached_cascades) {
 				cascade.static_instances.reset();
 				cascade.uncached_instances.reset();
+				cascade.repair_instances.reset();
 			}
+			cache_refresh.instances.reset();
 
 			for (int i = 0; i < SDFGI_MAX_CASCADES * SDFGI_MAX_REGIONS_PER_CASCADE; i++) {
 				sdfgi_region_geometry_instances[i].reset();
@@ -1016,8 +1032,11 @@ public:
 			for (int i = 0; i < DirectionalShadowCache::MAX_CASCADES; i++) {
 				cached_cascades[i].static_instances.merge_unordered(p_cull_result.cached_cascades[i].static_instances);
 				cached_cascades[i].uncached_instances.merge_unordered(p_cull_result.cached_cascades[i].uncached_instances);
+				cached_cascades[i].repair_instances.merge_unordered(p_cull_result.cached_cascades[i].repair_instances);
 				cached_cascades[i].casters.append(p_cull_result.cached_cascades[i].casters);
 			}
+			cache_refresh.instances.merge_unordered(p_cull_result.cache_refresh.instances);
+			cache_refresh.casters.append(p_cull_result.cache_refresh.casters);
 
 			for (int i = 0; i < SDFGI_MAX_CASCADES * SDFGI_MAX_REGIONS_PER_CASCADE; i++) {
 				sdfgi_region_geometry_instances[i].merge_unordered(p_cull_result.sdfgi_region_geometry_instances[i]);
@@ -1047,7 +1066,9 @@ public:
 			for (CachedCascade &cascade : cached_cascades) {
 				cascade.static_instances.set_page_pool(p_instance_pool);
 				cascade.uncached_instances.set_page_pool(p_geometry_instance_pool);
+				cascade.repair_instances.set_page_pool(p_geometry_instance_pool);
 			}
+			cache_refresh.instances.set_page_pool(p_instance_pool);
 
 			for (int i = 0; i < SDFGI_MAX_CASCADES * SDFGI_MAX_REGIONS_PER_CASCADE; i++) {
 				sdfgi_region_geometry_instances[i].set_page_pool(p_geometry_instance_pool);
@@ -1065,7 +1086,7 @@ public:
 	RendererSceneRender::RenderShadowData render_shadow_data[MAX_UPDATE_SHADOWS];
 	uint32_t max_shadows_used = 0;
 
-	DirectionalShadowCache directional_shadow_cache;
+	mutable DirectionalShadowCache directional_shadow_cache; // Mutable because instances are updated in const functions.
 	uint64_t directional_shadow_cache_atlas_version = 0;
 
 	RendererSceneRender::RenderSDFGIData render_sdfgi_data[SDFGI_MAX_CASCADES * SDFGI_MAX_REGIONS_PER_CASCADE];
@@ -1141,6 +1162,7 @@ public:
 	void _light_instance_setup_directional_shadow(int p_shadow_index, Instance *p_instance, const Transform3D p_cam_transform, const Projection &p_cam_projection, bool p_cam_orthogonal, bool p_cam_vaspect);
 	void _light_instance_setup_directional_shadow_cache(int p_shadow_index, Instance *p_instance, const Transform3D &p_cam_transform, float p_screen_mesh_lod_threshold);
 	void _finish_directional_shadow_cache_cascade(int p_cascade, RendererSceneRender::RenderShadowData &r_shadow_data);
+	void _finish_directional_shadow_cache_refresh(RendererSceneRender::RenderShadowData &r_shadow_data);
 
 	_FORCE_INLINE_ bool _light_instance_update_shadow(Instance *p_instance, const Transform3D p_cam_transform, const Projection &p_cam_projection, bool p_cam_orthogonal, bool p_cam_vaspect, RID p_shadow_atlas, Scenario *p_scenario, float p_screen_mesh_lod_threshold, uint32_t p_visible_layers = 0xFFFFFF);
 
@@ -1178,10 +1200,22 @@ public:
 			struct Cascade {
 				bool enabled = false; // If not, the cascade is drawn without the cache in this frame.
 				bool update_required = false;
+				bool repair_required = false; // Whether there are `dirty_cells`.
+				DirectionalShadowCache::CellMask dirty_cells;
 				uint64_t content_id = 0;
+				uint32_t content_slot = 0;
 				Frustum caster_frustum;
 				DirectionalShadowCache::WindowProjection projection;
 			} cascades[DirectionalShadowCache::MAX_CASCADES];
+
+			struct Refresh {
+				int32_t cascade = -1; // -1 if there is no refresh.
+				bool counting = false;
+				uint32_t key_limit = 0;
+				uint64_t content_id = 0;
+				uint32_t content_slot = 0;
+				Frustum caster_frustum;
+			} refresh;
 		} shadow_cache;
 
 		struct SDFGI {
